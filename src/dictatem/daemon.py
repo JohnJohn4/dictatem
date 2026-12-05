@@ -29,6 +29,7 @@ from dictatem.hotkey.classifier import HotkeyEvent
 from dictatem.paste.backspace_units import count_backspace_units
 from dictatem.session import DictationSession
 from dictatem.state import Command, Event, State
+from dictatem.transcribe.tail_repetition import trim_tail_for_paste
 from dictatem.transform.last_paste import LastPaste
 from dictatem.transform.recognizer import (
     PASTE_ACTION,
@@ -988,6 +989,7 @@ class DaemonCore:
                     # Regular dictation only: apply deterministic Replacements
                     # (ADR-0024) just before this text becomes the paste payload.
                     text = self._apply_replacements(result.text)
+                    text = trim_tail_for_paste(text)  # Whisper loop tails (#334)
                     # Never log dictated text content — it is private and the
                     # rotating file handler would retain it for ~7 days (S-2 /
                     # #188). Count only, mirroring the Transform path below.

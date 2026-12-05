@@ -70,6 +70,9 @@ DICTATEM_MODULES = [
     "dictatem.transcribe.backend_selection",
     "dictatem.transcribe.fallback",
     "dictatem.transcribe.mlx_models",
+    # Pure #334 helpers: decoder loop-guard kwargs + the tail-repetition trim.
+    "dictatem.transcribe.decoder_options",
+    "dictatem.transcribe.tail_repetition",
     # Native adapter, but import-safe: mlx is imported lazily at load.
     "dictatem.transcribe.mlx_backend",
     "dictatem.overlay.state",

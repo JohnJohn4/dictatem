@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from dictatem.exceptions import GPUOutOfMemoryError
+from dictatem.transcribe.decoder_options import first_pass_decoder_kwargs
 from dictatem.transcribe.language import LanguageSelector
 from dictatem.types import EmptyResult, SegmentConfidence, Transcript
 
@@ -234,7 +235,11 @@ class FasterWhisperBackend:
             return EmptyResult()
         language = self._choose_language(audio)
         return self._run(
-            audio, language=language, vad_filter=self._vad_filter, hint=self._recognition_hint
+            audio,
+            language=language,
+            vad_filter=self._vad_filter,
+            hint=self._recognition_hint,
+            decoder=first_pass_decoder_kwargs(),
         )
 
     def transcribe_command(
@@ -253,7 +258,8 @@ class FasterWhisperBackend:
             return EmptyResult()
         hint = select_command_bias(trigger_words, supports_hotwords=self._supports_hotwords)
         language = self._languages.confirm_pass_language()
-        return self._run(audio, language=language, vad_filter=False, hint=hint)
+        # No loop guard here: ADR-0028's confirm pass is unchanged (#334).
+        return self._run(audio, language=language, vad_filter=False, hint=hint, decoder={})
 
     def _choose_language(self, audio: AudioChunk) -> str:
         """Gather the selector's inputs for *audio* and return its choice (#273).
@@ -309,6 +315,7 @@ class FasterWhisperBackend:
         language: str,
         vad_filter: bool,
         hint: dict[str, str],
+        decoder: dict[str, Any],
     ) -> TranscriptionResult:
         if self._model is None:
             return EmptyResult()
@@ -318,6 +325,7 @@ class FasterWhisperBackend:
                 audio,
                 language=language,
                 vad_filter=vad_filter,
+                **decoder,
                 **hint,
             )
             # ``segments`` is a lazy generator — decoding happens while it is
