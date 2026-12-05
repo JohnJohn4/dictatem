@@ -178,6 +178,32 @@ class TestOrderAfterReplacements:
         assert "." not in "".join(_set_texts(clipboard))
 
 
+class TestOrderAfterTailTrim:
+    """#334's tail-repetition trim runs first; the full stop is still last."""
+
+    def test_trimmed_loop_tail_then_gets_the_stop(
+        self, backend, clipboard, keystroke, transform_backend
+    ) -> None:
+        core = _make_core(
+            backend=backend, clipboard=clipboard, keystroke=keystroke,
+            transform_backend=transform_backend,
+        )
+        backend._result = " I'll send it yeah yeah yeah yeah"
+        _cycle(core, start_ms=0, end_ms=1_000)
+        assert _set_texts(clipboard) == ["I'll send it yeah. "]
+
+    def test_trimmed_tail_keeps_its_own_stop_without_doubling(
+        self, backend, clipboard, keystroke, transform_backend
+    ) -> None:
+        core = _make_core(
+            backend=backend, clipboard=clipboard, keystroke=keystroke,
+            transform_backend=transform_backend,
+        )
+        backend._result = " send it. Yeah, yeah, yeah."
+        _cycle(core, start_ms=0, end_ms=1_000)
+        assert _set_texts(clipboard) == ["send it. Yeah. "]
+
+
 class TestTriggerWordsAndTransformsUntouched:
     def test_trigger_word_still_fires_and_output_gets_no_stop(
         self, backend, clipboard, keystroke, transform_backend
