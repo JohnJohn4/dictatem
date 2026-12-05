@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 import numpy as np
 
+from dictatem.transcribe.decoder_options import first_pass_decoder_kwargs
 from dictatem.transcribe.language import LanguageSelector
 from dictatem.transcribe.mlx_models import (
     keep_speech,
@@ -266,6 +267,9 @@ class MlxBackend:
             "language": language,
             "fp16": self._fp16,
             "verbose": None,
+            # The loop guard is first-pass only; ADR-0028's confirm pass is
+            # unchanged (#334).
+            **({} if confirm_pass else first_pass_decoder_kwargs()),
             **hint,
         }
         result = mlx_whisper.transcribe(samples, **kwargs)
