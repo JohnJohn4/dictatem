@@ -1,4 +1,4 @@
-"""Pure-core audio buffer — accumulates chunks, computes levels, detects idle.
+"""Pure-core audio buffer — accumulates chunks, computes levels, serves tail reads.
 
 No sounddevice import; depends only on numpy + stdlib.
 """
@@ -19,15 +19,14 @@ class AudioBuffer:
         self,
         sample_rate: int = 16_000,
         level_window_ms: int = 100,
-        silence_floor: float = 0.01,
     ) -> None:
         self._sample_rate = sample_rate
         self._level_window_samples = int(sample_rate * level_window_ms / 1000)
-        self._silence_floor = silence_floor
         self._chunks: list[AudioChunk] = []
         self._total_samples: int = 0
         # The capture backend's callback thread appends while the Qt tick thread
-        # reads level/idle. The lock guards only the list + counter mutations;
+        # reads level and the Silence Timeout's tail. The lock guards only the
+        # list + counter mutations;
         # readers snapshot just the tail chunks they need under it (cheap —
         # O(tail chunks)) then run the numpy work lock-FREE, so the realtime
         # append() never blocks on a copy. Flush still concatenates it all.
@@ -54,17 +53,25 @@ class AudioBuffer:
         with self._lock:
             return self._total_samples / self._sample_rate
 
+    @property
+    def sample_rate(self) -> int:
+        return self._sample_rate
+
+    def samples_from(self, start: int) -> tuple[AudioChunk, int]:
+        """The samples from absolute index *start* to the end, plus the total.
+
+        Costs O(samples returned), not O(recording): only the chunks covering
+        ``[start, total)`` are snapshotted (F-9). A *start* past the end gives
+        an empty array.
+        """
+        with self._lock:
+            total = self._total_samples
+        chunks, total = self._snapshot_tail(total - max(start, 0))
+        return self._tail(chunks, total - max(start, 0)), total
+
     def current_level(self) -> float:
         chunks, _total = self._snapshot_tail(self._level_window_samples)
         return self._rms_normalized(self._tail(chunks, self._level_window_samples))
-
-    def is_idle_for_seconds(self, threshold: float) -> bool:
-        required_samples = int(self._sample_rate * threshold)
-        chunks, total = self._snapshot_tail(required_samples)
-        if total < required_samples:
-            return False
-        tail = self._tail(chunks, required_samples)
-        return self._rms_normalized(tail) < self._silence_floor
 
     def _snapshot_tail(self, n_samples: int) -> tuple[list[AudioChunk], int]:
         # Copy, under the lock, only the refs of the newest chunks that cover

@@ -190,7 +190,7 @@ class TestSilenceTimeout:
         keystroke: FakeKeystrokeSender,
         foreground: FakeForegroundTracker,
     ) -> DaemonCore:
-        buf = AudioBuffer(sample_rate=16_000, silence_floor=0.01)
+        buf = AudioBuffer(sample_rate=16_000)
         buf.append(np.zeros(16_000 * 61, dtype=np.float32))
         core = DaemonCore(
             state_machine=sm,
@@ -276,6 +276,87 @@ class TestSilenceTimeout:
         assert [c[1] for c in clipboard.calls if c[0] == "set_text"] == []
         assert any(c[0] == "show_error" for c in overlay.calls)
 
+
+    def test_silence_timeout_log_says_why_without_content(
+        self,
+        sm: StateMachine,
+        audio: FakeAudioCapture,
+        lifecycle: TranscribeLifecycle,
+        overlay: FakeOverlayRenderer,
+        tray: FakeTrayRenderer,
+        clipboard: FakeClipboardIO,
+        keystroke: FakeKeystrokeSender,
+        foreground: FakeForegroundTracker,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        # #332: a misfire must be diagnosable from the log alone — window
+        # length, speech seconds found, max frame level. Counts, never words.
+        core = self._core_with_silence(
+            sm=sm, audio=audio, lifecycle=lifecycle, overlay=overlay, tray=tray,
+            clipboard=clipboard, keystroke=keystroke, foreground=foreground,
+        )
+        with caplog.at_level(logging.INFO, logger="dictatem.daemon"):
+            core.check_silence(now_ms=60_200)
+        line = next(r.getMessage() for r in caplog.records if "Silence timeout" in r.getMessage())
+        assert "window 60.0 s" in line
+        assert "speech 0.00 s" in line
+        assert "max frame level 0.0000" in line
+        assert "detector level" in line
+
+    def test_quiet_speech_with_gaps_does_not_fire(
+        self,
+        sm: StateMachine,
+        audio: FakeAudioCapture,
+        lifecycle: TranscribeLifecycle,
+        overlay: FakeOverlayRenderer,
+        tray: FakeTrayRenderer,
+        clipboard: FakeClipboardIO,
+        keystroke: FakeKeystrokeSender,
+        foreground: FakeForegroundTracker,
+    ) -> None:
+        # #332: ~-40 dBFS bursts whose whole-window mean is under the 0.01
+        # floor used to cut the owner off mid-sentence.
+        rng = np.random.default_rng(0)
+        speech = np.zeros(16_000 * 8, dtype=np.float32)
+        for start in range(0, len(speech), 8_000):
+            speech[start : start + 2_400] = rng.normal(0.0, 0.015, 2_400)
+        assert float(np.sqrt(np.mean(speech**2))) < 0.01
+        buf = AudioBuffer(sample_rate=16_000)
+        buf.append(speech)
+        core = DaemonCore(
+            state_machine=sm, audio_capture=audio, audio_buffer=buf, lifecycle=lifecycle,
+            overlay=overlay, tray=tray, clipboard=clipboard, keystroke=keystroke,
+            foreground=foreground, silence_timeout_s=6.0,
+        )
+        core.on_hotkey_event(Event.KEY_DOWN, now_ms=0)
+        core.on_hotkey_event(Event.TIMER_EXPIRED, now_ms=200)
+        core.check_silence(now_ms=8_200)
+        assert sm.state is State.PTT_REC
+
+    def test_injected_speech_meter_drives_the_decision(
+        self,
+        sm: StateMachine,
+        audio: FakeAudioCapture,
+        lifecycle: TranscribeLifecycle,
+        overlay: FakeOverlayRenderer,
+        tray: FakeTrayRenderer,
+        clipboard: FakeClipboardIO,
+        keystroke: FakeKeystrokeSender,
+        foreground: FakeForegroundTracker,
+    ) -> None:
+        # Below every frame floor, but the (fake) VAD hears speech throughout.
+        buf = AudioBuffer(sample_rate=16_000)
+        buf.append(np.full(16_000 * 8, 0.003, dtype=np.float32))
+        core = DaemonCore(
+            state_machine=sm, audio_capture=audio, audio_buffer=buf, lifecycle=lifecycle,
+            overlay=overlay, tray=tray, clipboard=clipboard, keystroke=keystroke,
+            foreground=foreground, silence_timeout_s=6.0,
+            speech_meter=lambda samples: [(0, len(samples))],
+        )
+        core.on_hotkey_event(Event.KEY_DOWN, now_ms=0)
+        core.on_hotkey_event(Event.TIMER_EXPIRED, now_ms=200)
+        core.check_silence(now_ms=8_200)
+        assert sm.state is State.PTT_REC
 
 class TestMaxRecordingDuration:
     """AC: duration >= max_recording_seconds → transcribe the audio so far +
@@ -521,7 +602,10 @@ class TestTopLevelErrorHandlers:
         caplog: pytest.LogCaptureFixture,
     ) -> None:
         class BrokenBuffer:
-            def is_idle_for_seconds(self, _: float) -> bool:
+            duration_seconds = 1.0
+            sample_rate = 16_000
+
+            def samples_from(self, _: int) -> tuple[np.ndarray, int]:
                 raise RuntimeError("buffer exploded")
 
         core = DaemonCore(
