@@ -6,9 +6,10 @@ so it works the same whatever capture backend fills the buffer.
 
 The first use starts loading faster-whisper + the ONNX model on a background
 thread and raises :class:`SpeechMeterNotReady` until it is ready: the check runs
-on the Qt tick, which must never stall on an import or a model load. While it
-raises, :class:`~dictatem.audio.silence.SilenceDetector` uses its frame-level
-fallback for that tick.
+on the Qt tick, which must never stall on an import or a model load. Meanwhile
+:class:`~dictatem.audio.silence.SilenceDetector` holds that audio for the next
+check. If the load fails, it raises :class:`SpeechMeterUnavailable` and the
+detector falls back to its frame-level check.
 """
 
 from __future__ import annotations
@@ -22,11 +23,13 @@ if TYPE_CHECKING:
 
     from dictatem.types import AudioChunk
 
+from dictatem.audio.silence import SpeechMeterNotReady
+
 logger = logging.getLogger(__name__)
 
 
-class SpeechMeterNotReady(RuntimeError):
-    """The VAD is still loading (or failed to load); use the fallback."""
+class SpeechMeterUnavailable(RuntimeError):
+    """The VAD failed to load; the detector uses its frame-level fallback."""
 
 
 class SileroSpeechMeter:
@@ -49,8 +52,10 @@ class SileroSpeechMeter:
     def __call__(self, audio: AudioChunk) -> Sequence[tuple[int, int]]:
         detect = self._detect
         if detect is None:
+            if self._failed:
+                raise SpeechMeterUnavailable("Silero VAD failed to load")
             self.start_loading()
-            raise SpeechMeterNotReady("failed" if self._failed else "loading")
+            raise SpeechMeterNotReady("Silero VAD loading")
         return detect(audio)
 
     def _load(self) -> None:

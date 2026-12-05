@@ -721,7 +721,7 @@ class DaemonCore:
             self._recover_to_idle()
 
     def check_silence(self, *, now_ms: int = 0) -> None:
-        """Poll audio buffer idle state and fire SILENCE_TIMEOUT if needed."""
+        """Fire MAX_DURATION or a speech-aware SILENCE_TIMEOUT (#332) if due."""
         try:
             if self._sm.state not in (State.PTT_REC, State.TOGGLE_REC):
                 return

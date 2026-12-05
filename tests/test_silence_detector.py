@@ -11,7 +11,7 @@ from __future__ import annotations
 import numpy as np
 
 from dictatem.audio.buffer import AudioBuffer
-from dictatem.audio.silence import SilenceDetector
+from dictatem.audio.silence import SilenceDetector, SpeechMeterNotReady
 
 SR = 16_000
 
@@ -212,3 +212,30 @@ class TestIncrementalTicks:
         assert detector.check(buf, 6.0, session=1).idle is False  # 5.9-11.9 s window
         buf.append(_ramp(int(11.9 * SR), 12 * SR))
         assert detector.check(buf, 6.0, session=1).idle is True  # 6.0-12.0 s: no speech
+
+
+class _LoadingThenReadyVad:
+    """Not ready on the first call (still loading), then hears no speech."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def __call__(self, audio: np.ndarray) -> list[tuple[int, int]]:
+        self.calls += 1
+        if self.calls == 1:
+            raise SpeechMeterNotReady("loading")
+        return []
+
+
+class TestVadStillLoading:
+    def test_audio_waits_for_the_vad_instead_of_being_judged_by_level(self) -> None:
+        # Owner's mic: ambient frames can graze the floor, so judging them by
+        # level while the VAD loads could stop the timeout ever firing.
+        noise = np.random.default_rng(5).normal(0.0, 0.02, SR * 7)
+        vad = _LoadingThenReadyVad()
+        detector = SilenceDetector(sample_rate=SR, speech_meter=vad)
+        buf = _buffer(noise)
+        assert detector.check(buf, 6.0, session=1).idle is False  # deferred
+        ready = detector.check(buf, 6.0, session=1)  # same audio, now by VAD
+        assert ready.idle is True
+        assert ready.source == "vad"

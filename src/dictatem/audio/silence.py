@@ -10,7 +10,9 @@ and a speech flag. Each check analyses only the audio that arrived since the
 last check, so a tick costs O(new audio), never O(window) or O(recording).
 The speech flags come from an injected :data:`SpeechMeter` (the Silero VAD
 adapter in production). If none is given, or it raises, the frame's flag falls
-back to *level >= floor*: idle only if no short frame exceeds the floor.
+back to *level >= floor*: idle only if no short frame exceeds the floor. A
+meter that is still loading raises :class:`SpeechMeterNotReady`; that audio then
+waits, unjudged, for the next check rather than being judged by level.
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ import logging
 from collections import deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal, NamedTuple
 
 import numpy as np
 
@@ -34,6 +36,19 @@ logger = logging.getLogger(__name__)
 SpeechMeter = Callable[["AudioChunk"], Sequence[tuple[int, int]]]
 
 SILENCE_FLOOR = 0.01
+FRAME_MS = 100
+
+DetectorSource = Literal["vad", "level"]
+
+
+class SpeechMeterNotReady(RuntimeError):
+    """The speech meter is still loading: defer the audio, don't fall back."""
+
+
+class _Frame(NamedTuple):
+    level: float
+    is_speech: bool
+    by_vad: bool
 
 
 @dataclass(frozen=True)
@@ -44,7 +59,7 @@ class SilenceVerdict:
     window_s: float
     speech_s: float
     max_frame_level: float
-    source: str  # "vad" if every frame in the window was VAD-judged, else "level"
+    source: DetectorSource  # "vad" only if every frame in the window was VAD-judged
 
 
 class SilenceDetector:
@@ -54,19 +69,17 @@ class SilenceDetector:
         sample_rate: int,
         speech_meter: SpeechMeter | None = None,
         silence_floor: float = SILENCE_FLOOR,
-        frame_ms: int = 100,
         context_s: float = 1.0,
     ) -> None:
         self._sample_rate = sample_rate
         self._meter = speech_meter
         self._floor = silence_floor
-        self._frame = max(1, int(sample_rate * frame_ms / 1000))
+        self._frame = max(1, int(sample_rate * FRAME_MS / 1000))
         self._context = int(sample_rate * context_s)
         self._session: int | None = None
         self._timeout_s: float | None = None
         self._analysed_until = 0
-        # (level, is_speech, judged_by_vad) per frame, newest last.
-        self._frames: deque[tuple[float, bool, bool]] = deque()
+        self._frames: deque[_Frame] = deque()  # newest last
         self._meter_failed_logged = False
 
     def check(self, buffer: AudioBuffer, timeout_s: float, *, session: int) -> SilenceVerdict:
@@ -104,17 +117,22 @@ class SilenceDetector:
         new = audio[first - offset :]
         levels = np.sqrt(np.mean(new.reshape(-1, self._frame) ** 2, axis=1))
 
-        flags, by_vad = self._speech_flags(audio, offset, first, levels)
+        judged = self._speech_flags(audio, offset, first, levels)
+        if judged is None:
+            return  # meter still loading: leave this audio for the next check
+        flags, by_vad = judged
         for level, flag in zip(levels.tolist(), flags, strict=True):
-            self._frames.append((min(float(level), 1.0), flag, by_vad))
+            self._frames.append(_Frame(min(float(level), 1.0), flag, by_vad))
         self._analysed_until = end
 
     def _speech_flags(
         self, audio: AudioChunk, offset: int, first: int, levels: np.ndarray
-    ) -> tuple[list[bool], bool]:
+    ) -> tuple[list[bool], bool] | None:
         if self._meter is not None:
             try:
                 spans = self._meter(audio)
+            except SpeechMeterNotReady:
+                return None
             except Exception:
                 if not self._meter_failed_logged:
                     logger.warning(
@@ -135,12 +153,12 @@ class SilenceDetector:
 
     def _verdict(self, window_frames: int) -> SilenceVerdict:
         frames = self._frames
-        speech_frames = sum(1 for _, flag, _ in frames if flag)
+        speech_frames = sum(1 for frame in frames if frame.is_speech)
         frame_s = self._frame / self._sample_rate
         return SilenceVerdict(
             idle=len(frames) >= window_frames and speech_frames == 0,
             window_s=len(frames) * frame_s,
             speech_s=speech_frames * frame_s,
-            max_frame_level=max((level for level, _, _ in frames), default=0.0),
-            source="vad" if frames and all(v for _, _, v in frames) else "level",
+            max_frame_level=max((frame.level for frame in frames), default=0.0),
+            source="vad" if frames and all(frame.by_vad for frame in frames) else "level",
         )

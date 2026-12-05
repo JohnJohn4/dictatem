@@ -64,10 +64,13 @@ class AudioBuffer:
         ``[start, total)`` are snapshotted (F-9). A *start* past the end gives
         an empty array.
         """
+        # One lock hold for both the total and the chunk refs: a capture
+        # append between two reads would shift where samples[0] sits.
         with self._lock:
             total = self._total_samples
-        chunks, total = self._snapshot_tail(total - max(start, 0))
-        return self._tail(chunks, total - max(start, 0)), total
+            wanted = total - max(start, 0)
+            chunks = self._tail_chunks_locked(wanted)
+        return self._tail(chunks, wanted), total
 
     def current_level(self) -> float:
         chunks, _total = self._snapshot_tail(self._level_window_samples)
@@ -79,18 +82,21 @@ class AudioBuffer:
         # O(recording), so a 50 ms tick costs the same at 5 s or 5 min (F-9).
         # The concatenate in _tail then runs lock-free (see __init__).
         with self._lock:
-            total = self._total_samples
-            if n_samples <= 0:
-                return [], total
-            picked: list[AudioChunk] = []
-            covered = 0
-            for chunk in reversed(self._chunks):
-                if covered >= n_samples:
-                    break
-                picked.append(chunk)
-                covered += len(chunk)
+            return self._tail_chunks_locked(n_samples), self._total_samples
+
+    def _tail_chunks_locked(self, n_samples: int) -> list[AudioChunk]:
+        # Caller holds the lock. The newest chunks covering n_samples, in order.
+        if n_samples <= 0:
+            return []
+        picked: list[AudioChunk] = []
+        covered = 0
+        for chunk in reversed(self._chunks):
+            if covered >= n_samples:
+                break
+            picked.append(chunk)
+            covered += len(chunk)
         picked.reverse()
-        return picked, total
+        return picked
 
     @staticmethod
     def _tail(chunks: list[AudioChunk], n_samples: int) -> AudioChunk:
