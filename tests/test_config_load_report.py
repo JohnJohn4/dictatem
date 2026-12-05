@@ -407,3 +407,43 @@ class TestNotification:
             "Details in daemon.log; using defaults this session. "
             "File not changed; fix via Open config file…, then Restart."
         )
+
+
+class TestEnsureFinalPeriod:
+    """``[paste].ensure_final_period`` — on by default, opt-out (#333)."""
+
+    def test_defaults_to_on_when_absent(self, tmp_path: Path) -> None:
+        path = _write(tmp_path, """
+            [paste]
+            strip_newlines = true
+        """)
+        cfg, report = load_config_with_report(path)
+        assert cfg.paste.ensure_final_period is True
+        assert report.is_empty
+
+    def test_can_be_turned_off(self, tmp_path: Path) -> None:
+        path = _write(tmp_path, """
+            [paste]
+            ensure_final_period = false
+        """)
+        cfg, report = load_config_with_report(path)
+        assert cfg.paste.ensure_final_period is False
+        assert report.is_empty
+
+    def test_invalid_value_is_reported_and_falls_back_to_on(
+        self, tmp_path: Path
+    ) -> None:
+        path = _write(tmp_path, """
+            [paste]
+            ensure_final_period = "no"
+        """)
+        cfg, report = load_config_with_report(path)
+        assert cfg.paste.ensure_final_period is True
+        assert [p.key for p in report.problems] == ["[paste].ensure_final_period"]
+
+    def test_shipped_default_config_lists_the_key_on(self, tmp_path: Path) -> None:
+        from dictatem.config import write_config
+
+        path = tmp_path / "config.toml"
+        write_config(Config(), path)
+        assert "ensure_final_period = true" in path.read_text(encoding="utf-8")

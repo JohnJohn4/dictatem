@@ -39,6 +39,13 @@ class TestDictatingSection:
         assert "ignored while Dictatem is working" in html
         assert "<b>Esc</b> cancels" in html
 
+    def test_explains_the_final_full_stop_and_its_opt_out(self) -> None:
+        # #333: on by default; the guide names the key that turns it off.
+        html = usage_guide_html(("win", "alt"), platform="win32")
+        assert "full stop" in html
+        assert "ensure_final_period = false" in html
+        assert "[paste]" in html
+
     def test_mentions_the_overlay_pill(self) -> None:
         html = usage_guide_html(("win", "alt"), platform="win32")
         assert "pill" in html

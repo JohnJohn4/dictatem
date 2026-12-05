@@ -65,3 +65,28 @@ already rejects, and the ambiguous-filler detection it needs is non-trivial.
 - Replacement and Vocabulary lists live in their own line-based `.md` files
   (parsed by small pure, unit-tested parsers), not in `config.toml` (avoids
   bloat) and not in `prompts/` (whose `*.md` glob builds the Trigger-Word map).
+
+## Amendment (2026-12-05): the Final Full Stop is on by default (#333)
+
+Whisper (large-v3-turbo) often drops the closing period when the user finishes
+a sentence and stops recording. The owner decided that regular dictation ending
+in a letter or digit gets a `.` appended: the
+[Final Full Stop](../../CONTEXT.md#final-full-stop). It is **on by default**,
+and `[paste].ensure_final_period = false` turns it off.
+
+This does not reverse the decision above. That decision is about the user's
+*words*: Dictatem never substitutes, deletes or "cleans" what was said unless the
+user enabled a rule. The Final Full Stop changes no word. It completes the
+punctuation the model omitted on a sentence the user already finished, and it
+never touches text that already ends in punctuation (`?`, `!`, `:`, `…`, a
+closing quote or bracket). It runs on regular dictation only, as the last text
+step before paste (after [Replacements](../../CONTEXT.md#replacement)). It runs
+after the [Trigger Word](../../CONTEXT.md#trigger-word) decision, so it can't
+change what a Trigger Word or a Replacement sees. It never touches a
+[Transform](../../CONTEXT.md#transform)'s output.
+
+**Considered:** opt-in like Replacements (rejected: a missing period is the
+model's omission, not the user's style, and every user who finishes a sentence
+wants it); a Replacement rule (impossible: Replacements match words, not "ends
+with no punctuation"). A future contributor should not read this as precedent
+for default-on *word* changes; that line stays where the decision above drew it.

@@ -109,6 +109,9 @@ class PasteConfig:
     strip_newlines: bool = True
     clipboard_retry_attempts: int = 5
     clipboard_retry_delay_ms: int = 10
+    # Final Full Stop (#333): end a regular dictation that stops on a letter or
+    # digit with "." — default on, set false to opt out (ADR-0024 amendment).
+    ensure_final_period: bool = True
 
 
 @dataclass
