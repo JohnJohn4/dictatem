@@ -91,8 +91,9 @@ Word firing. It is cleared on cancel. It is distinct from the
 ### Most-recent dictation
 
 The exact payload of the most recent regular dictation — normalised and with
-[Replacements](#replacement) and the [Final Full Stop](#final-full-stop) applied, i.e. the text that was (or would have been)
-pasted — held in daemon memory. Unlike [Last Paste](#last-paste) it is retained
+[Replacements](#replacement) and the [Final Full Stop](#final-full-stop)
+applied, i.e. the text that was (or would have been) pasted — held in daemon
+memory. Unlike [Last Paste](#last-paste) it is retained
 across pastes and exists even when the dictation landed nowhere (no window
 focused, or the focused control was not a text field), so it carries no
 `target_id` and does not by itself arm [Trigger Words](#trigger-word). It is what

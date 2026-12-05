@@ -29,6 +29,10 @@ class TestLeavesNonAlphanumericEndingsAlone:
             'she said "stop."',
             "(see above.)",
             "a dash -",
+            # Any closing quote/bracket counts as an ending, even after a
+            # letter: we can't tell where the stop belongs, so add none.
+            'she said "hello"',
+            "(see above)",
         ],
     )
     def test_unchanged(self, text: str) -> None:
