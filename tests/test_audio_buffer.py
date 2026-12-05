@@ -104,35 +104,33 @@ class TestDurationSeconds:
         assert buf.duration_seconds == 0.0
 
 
-class TestIsIdleForSeconds:
-    def test_idle_when_silence(self) -> None:
-        buf = AudioBuffer(sample_rate=SAMPLE_RATE, silence_floor=0.01)
-        # 2 seconds of silence
-        buf.append(np.zeros(SAMPLE_RATE * 2, dtype=np.float32))
-        assert buf.is_idle_for_seconds(1.0) is True
+class TestSamplesFrom:
+    """The Silence Timeout reads only audio new since its last check (#332)."""
 
-    def test_not_idle_when_loud(self) -> None:
-        buf = AudioBuffer(sample_rate=SAMPLE_RATE, silence_floor=0.01)
-        # 2 seconds of full-scale audio
-        buf.append(np.ones(SAMPLE_RATE * 2, dtype=np.float32))
-        assert buf.is_idle_for_seconds(1.0) is False
+    def test_returns_samples_from_index_to_end_with_total(self) -> None:
+        buf = AudioBuffer(sample_rate=1_000)
+        buf.append(np.arange(0, 300, dtype=np.float32))
+        buf.append(np.arange(300, 500, dtype=np.float32))
+        samples, total = buf.samples_from(250)
+        assert total == 500
+        np.testing.assert_array_equal(samples, np.arange(250, 500, dtype=np.float32))
 
-    def test_not_idle_when_recent_audio_loud(self) -> None:
-        buf = AudioBuffer(sample_rate=SAMPLE_RATE, silence_floor=0.01)
-        # 2 seconds of silence then 0.5 seconds of loud
-        buf.append(np.zeros(SAMPLE_RATE * 2, dtype=np.float32))
-        buf.append(np.ones(SAMPLE_RATE // 2, dtype=np.float32))
-        assert buf.is_idle_for_seconds(1.0) is False
+    def test_start_at_or_past_end_is_empty(self) -> None:
+        buf = AudioBuffer(sample_rate=1_000)
+        buf.append(np.ones(100, dtype=np.float32))
+        for start in (100, 150):
+            samples, total = buf.samples_from(start)
+            assert samples.shape == (0,)
+            assert total == 100
 
-    def test_idle_not_enough_data(self) -> None:
-        """If buffer has less data than the threshold, cannot confirm idle."""
-        buf = AudioBuffer(sample_rate=SAMPLE_RATE, silence_floor=0.01)
-        buf.append(np.zeros(SAMPLE_RATE // 2, dtype=np.float32))
-        assert buf.is_idle_for_seconds(1.0) is False
+    def test_start_zero_is_whole_recording(self) -> None:
+        buf = AudioBuffer(sample_rate=1_000)
+        buf.append(np.ones(100, dtype=np.float32))
+        samples, _ = buf.samples_from(0)
+        assert samples.shape == (100,)
 
-    def test_idle_empty_buffer(self) -> None:
-        buf = AudioBuffer(sample_rate=SAMPLE_RATE, silence_floor=0.01)
-        assert buf.is_idle_for_seconds(1.0) is False
+    def test_exposes_sample_rate(self) -> None:
+        assert AudioBuffer(sample_rate=8_000).sample_rate == 8_000
 
 
 class TestThreadSafety:
@@ -165,7 +163,7 @@ class TestThreadSafety:
                 while not stop.is_set():
                     buf.current_level()
                     _ = buf.duration_seconds
-                    buf.is_idle_for_seconds(0.5)
+                    buf.samples_from(0)
             except BaseException as exc:  # noqa: BLE001 — surfaced via assert below
                 errors.append(exc)
 
@@ -201,14 +199,11 @@ class TestTailReadEquivalence:
     chunk sizes and wherever the window boundary falls relative to them."""
 
     @pytest.mark.parametrize("seed", range(12))
-    def test_level_and_idle_match_whole_recording_reference(self, seed: int) -> None:
+    def test_level_and_reads_match_whole_recording_reference(self, seed: int) -> None:
         rng = np.random.default_rng(seed)
         sample_rate = 1_000  # small rate keeps windows near chunk sizes
         window_ms = int(rng.integers(0, 400))
-        floor = float(rng.uniform(0.05, 0.5))
-        buf = AudioBuffer(
-            sample_rate=sample_rate, level_window_ms=window_ms, silence_floor=floor
-        )
+        buf = AudioBuffer(sample_rate=sample_rate, level_window_ms=window_ms)
         window = int(sample_rate * window_ms / 1000)
         parts: list[np.ndarray] = []
         for _ in range(int(rng.integers(1, 40))):
@@ -219,12 +214,10 @@ class TestTailReadEquivalence:
             parts.append(chunk)
             audio = np.concatenate(parts)
             assert buf.current_level() == _reference_tail_rms(audio, window)
-            for threshold in (0.0, 0.05, 0.1, 0.25, 1.0):
-                required = int(sample_rate * threshold)
-                expected = len(audio) >= required and (
-                    _reference_tail_rms(audio, required) < floor
-                )
-                assert buf.is_idle_for_seconds(threshold) is expected
+            for start in (0, len(audio) // 2, max(len(audio) - 7, 0), len(audio)):
+                samples, total = buf.samples_from(start)
+                assert total == len(audio)
+                np.testing.assert_array_equal(samples, audio[start:])
 
     def test_window_ending_exactly_on_chunk_boundary(self) -> None:
         buf = AudioBuffer(sample_rate=1_000, level_window_ms=100)
@@ -240,19 +233,13 @@ class TestTailReadEquivalence:
         # 50 ones + 50 zeros in the 100-sample window -> sqrt(0.5)
         assert buf.current_level() == pytest.approx(np.sqrt(0.5))
 
-    def test_negative_threshold_is_empty_tail_not_whole_buffer(self) -> None:
-        buf = AudioBuffer(sample_rate=1_000, silence_floor=0.01)
-        buf.append(np.ones(500, dtype=np.float32))
-        # required <= 0 -> empty tail -> RMS 0.0 < floor (unchanged rule)
-        assert buf.is_idle_for_seconds(-1.0) is True
-
     def test_flush_after_tail_reads_returns_full_recording(self) -> None:
         buf = AudioBuffer(sample_rate=1_000, level_window_ms=100)
         parts = [np.full(37, i / 10, dtype=np.float32) for i in range(10)]
         for p in parts:
             buf.append(p)
             buf.current_level()
-            buf.is_idle_for_seconds(0.2)
+            buf.samples_from(max(int(buf.duration_seconds * 1_000) - 50, 0))
         np.testing.assert_array_equal(buf.flush(), np.concatenate(parts))
 
 
@@ -274,7 +261,7 @@ class TestTailReadCostDoesNotScale:
         start = time.perf_counter()
         for _ in range(ticks):
             buf.current_level()
-            buf.is_idle_for_seconds(2.0)
+            buf.samples_from(int((buf.duration_seconds - 5.0) * SAMPLE_RATE))
         return time.perf_counter() - start
 
     def test_max_length_tick_is_not_much_slower_than_short(self) -> None:

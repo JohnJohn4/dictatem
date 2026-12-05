@@ -12,6 +12,7 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from dictatem.audio.silence import SilenceDetector
 from dictatem.exceptions import (
     AudioCaptureError,
     ClipboardContentionError,
@@ -49,6 +50,7 @@ if TYPE_CHECKING:
 
     from dictatem.audio.buffer import AudioBuffer
     from dictatem.audio.input_devices import MicrophoneMenuEntry
+    from dictatem.audio.silence import SpeechMeter
     from dictatem.config import Config, ConfigLoadReport
     from dictatem.hardware.resolver import RuntimeFallbackReason
     from dictatem.hotkey.classifier import (
@@ -525,6 +527,7 @@ class DaemonCore:
         replacements: list[Replacement] | None = None,
         config_read_only: bool = False,
         ensure_final_period: bool = False,
+        speech_meter: SpeechMeter | None = None,
     ) -> None:
         self._sm = state_machine
         self._audio_capture = audio_capture
@@ -537,6 +540,13 @@ class DaemonCore:
         self._foreground = foreground
         self._restore_scheduler = restore_scheduler
         self._silence_timeout_s = silence_timeout_s
+        # Speech-aware Silence Timeout (#332): fires only when the trailing
+        # window holds no speech (injected VAD), falling back to "no ~100 ms
+        # frame above the floor" when no speech meter is given or it fails.
+        self._silence_detector = SilenceDetector(
+            sample_rate=audio_buffer.sample_rate if audio_buffer is not None else 16_000,
+            speech_meter=speech_meter,
+        )
         self._max_recording_s = max_recording_s
         # --- Dictation Session (#234) ---
         # Everything that belongs to ONE dictation — transcription/Transform
@@ -711,7 +721,7 @@ class DaemonCore:
             self._recover_to_idle()
 
     def check_silence(self, *, now_ms: int = 0) -> None:
-        """Poll audio buffer idle state and fire SILENCE_TIMEOUT if needed."""
+        """Fire MAX_DURATION or a speech-aware SILENCE_TIMEOUT (#332) if due."""
         try:
             if self._sm.state not in (State.PTT_REC, State.TOGGLE_REC):
                 return
@@ -729,10 +739,19 @@ class DaemonCore:
                 commands = self._sm.handle(Event.MAX_DURATION, now_ms=now_ms)
                 self._execute_commands(commands, now_ms=now_ms)
                 return
-            if self._audio_buffer.is_idle_for_seconds(self._silence_timeout_s):
+            verdict = self._silence_detector.check(
+                self._audio_buffer, self._silence_timeout_s, session=self._session.epoch
+            )
+            if verdict.idle:
+                # Counts and levels only, never content (S-2 / #188).
                 logger.info(
-                    "Silence timeout: no audio for %.0f s, transcribing",
+                    "Silence timeout: no speech for %.0f s (window %.1f s, speech %.2f s, "
+                    "max frame level %.4f, detector %s), transcribing",
                     self._silence_timeout_s,
+                    verdict.window_s,
+                    verdict.speech_s,
+                    verdict.max_frame_level,
+                    verdict.source,
                 )
                 # An involuntary cutoff like MAX_DURATION — announce it so the
                 # ensuing paste isn't a surprise to a user who paused mid-thought
@@ -2388,6 +2407,7 @@ def _run_daemon(adapters: _PlatformAdapters) -> None:
     limit_pyside_source_scan()
 
     from dictatem.audio.buffer import AudioBuffer
+    from dictatem.audio.silero_meter import SileroSpeechMeter
     from dictatem.autostart.reconcile import apply_autostart
     from dictatem.config import (
         default_config_path,
@@ -2691,6 +2711,9 @@ def _run_daemon(adapters: _PlatformAdapters) -> None:
         foreground=foreground,
         restore_scheduler=_schedule_clipboard_restore,
         silence_timeout_s=float(config.behaviour.silence_timeout_s),
+        # Silero VAD (bundled with faster-whisper) judges "still speaking" for
+        # the Silence Timeout (#332); loads lazily off the tick thread.
+        speech_meter=SileroSpeechMeter(),
         max_recording_s=float(config.behaviour.max_recording_seconds),
         transform_lifecycle=transform_lifecycle,
         trigger_recognizer=trigger_recognizer,
