@@ -11,6 +11,10 @@ Deliberately narrow, so real speech survives:
 - a double ("no no", "very very") is below the threshold and stays;
 - one instance is always kept, so the transcript is never emptied.
 
+This is not autocorrect of speech (ADR-0024): a loop tail is decoder output
+the speaker never said. The known cost is that a genuinely spoken triple
+("no no no", "ha ha ha") also collapses to one instance.
+
 Words are compared case-insensitively with surrounding punctuation ignored, so
 "Yeah, yeah. Yeah." is a run too. The FIRST instance is kept (its casing
 follows the sentence) with the LAST instance's trailing punctuation, so the
@@ -61,14 +65,13 @@ def trim_tail_repetition(text: str) -> TailTrim:
     for n in range(1, MAX_NGRAM + 1):
         repeats = _trailing_repeats(words, n)
         if repeats >= MIN_REPEATS:
-            run_start = spans[len(spans) - repeats * n][0]
-            first_end = spans[len(spans) - repeats * n + n - 1][1]
-            kept = _TRAILING_PUNCTUATION.sub("", text[run_start:first_end])
+            first = _run_start(words, len(words) - repeats * n, n)
+            kept = _TRAILING_PUNCTUATION.sub("", text[spans[first][0] : spans[first + n - 1][1]])
             final_punctuation = _TRAILING_PUNCTUATION.search(text[spans[-1][0] :])
             ending = final_punctuation.group() if final_punctuation else ""
             return TailTrim(
-                text=text[:run_start] + kept + ending,
-                tokens_removed=(repeats - 1) * n,
+                text=text[: spans[first][0]] + kept + ending,
+                tokens_removed=len(words) - first - n,
                 ngram_len=n,
             )
     return TailTrim(text=text)
@@ -84,6 +87,18 @@ def trim_tail_for_paste(text: str) -> str:
             result.ngram_len,
         )
     return result.text
+
+
+def _run_start(words: list[str], first: int, n: int) -> int:
+    """Walk a run's start back over a partial unit, so one WHOLE phrase is kept.
+
+    A loop can stop mid-phrase ("thank you thank you thank you thank"): the
+    whole-unit match then lands on the rotated unit "you thank". Moving the
+    start back while the words stay periodic recovers "thank you".
+    """
+    while first > 0 and words[first - 1] == words[first - 1 + n]:
+        first -= 1
+    return first
 
 
 def _trailing_repeats(words: list[str], n: int) -> int:

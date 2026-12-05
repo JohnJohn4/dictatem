@@ -23,6 +23,17 @@ def test_a_trailing_bigram_loop_collapses_to_one_instance() -> None:
     assert result.text == "Okay thank you"
 
 
+def test_the_spec_bigram_loop_collapses_to_one_instance() -> None:
+    assert trim_tail_repetition("thank you thank you thank you").text == "thank you"
+
+
+def test_a_loop_that_stops_mid_phrase_keeps_one_whole_phrase() -> None:
+    result = trim_tail_repetition("Okay thank you thank you thank you thank")
+
+    assert result.text == "Okay thank you"
+    assert (result.tokens_removed, result.ngram_len) == (5, 2)
+
+
 def test_a_legitimate_double_is_kept() -> None:
     assert trim_tail_repetition("no no").text == "no no"
     assert trim_tail_repetition("it was very very").text == "it was very very"
@@ -38,7 +49,7 @@ def test_an_all_repeat_transcript_keeps_one_instance() -> None:
     assert trim_tail_repetition("yeah yeah yeah").text == "yeah"
 
 
-def test_case_and_punctuation_do_not_hide_a_loop_and_the_last_instance_is_kept() -> None:
+def test_case_and_punctuation_do_not_hide_a_loop_and_the_final_stop_survives() -> None:
     result = trim_tail_repetition(" I'll send it. Yeah, yeah, yeah.")
 
     assert result.text == " I'll send it. Yeah."
