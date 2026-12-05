@@ -24,37 +24,30 @@ named ADR remain the per-feature spec.
 > _The closing agent of each session rewrites this block using the template in
 > the Handoff protocol. It is the first thing the next agent reads._
 
-**Next up: the macOS launch gates — #95, #94, #93, #193, and S11/#91.**
+**Next up: Session DQ — Dictation quality: #332, #333, #334 (one issue per session).**
 
-The five pre-launch must-fixes (**#188–#192**) are **DONE and in review** as PRs
-**#194/#195/#196/#197/#198** (merge order **#188 → #190 → #189 → #191 → #192**;
-#196 is stacked on #195 — merge #195 first). See the 2026-07-16 ledger entry for
-what shipped and the decisions taken. Once those merge, the **Windows launch is
-clear**.
+The owner's 2026-12-05 log deep-dive (v0.8.3, Windows, a close-talk lapel mic on
+the PC jack) found three independent defects; see the 2026-12-05 ledger entry.
+**#332** (bug, do first; it's the one hurting most): the Silence Timeout averages
+RMS over the whole window against a fixed `0.01` floor, so quiet speech reads as
+silence. Faster-whisper's VAD saw speech through every "silent" window. Make the
+idle decision speech-aware (VAD on the tail, frame-based fallback).
+**#333**: append a full stop to regular dictation that ends in a letter or digit.
+**#334**: stop Whisper repetition hallucinations ("yeah yeah yeah") with decoder
+settings plus a pure tail-repetition trimmer. The three are **independent**: run
+them in any order or in parallel worktrees, one issue per session.
 
-The remaining launch gates are all **macOS**: **#95** (launch-blocking first-run
-onboarding + re-prompt-on-use), **#94** (refresh the stale v0.4.0 QA runbook +
-run it on a real Mac), **#93** (intermittent paste-not-landing), **#193** (macOS
-in-app update path), and the **S11/#91 signing decision** — the review
-recommends paying the $99 Developer-ID (a **user spend call**). Read the
-pre-launch review §5 (`docs/reviews/2026-07-08-prelaunch-review.md`) for the
-ordered macOS checklist and §§3–4 for the remaining non-gating findings
-(F-4…F-15, S-1/S-3/S-4) — deliberately *not* filed yet; file each as picked up.
-The **trigger-word overhaul (review §6)** is the recommended first post-launch
-release.
+**Settled — do NOT reopen:** #333 is **on by default with a config opt-out** (owner
+decision 2026-12-05); record it against ADR-0024 as the issue says. Logs stay
+content-free (S-2 / #188): diagnostics are counts and levels only. Pure decision +
+thin adapter, per the working principles. Release planning beyond this lives in
+the wayfinder map **#313**. The older macOS gates (#95/#94/#93/#193/#91) are still
+open but not linked from #313; reconcile them there when macOS work resumes.
 
-**Settled — do NOT reopen:** the #188–#192 decisions are made (see the ledger
-entry + PR bodies for the deliberately-not-taken options — #189 TTL-at-paste-time,
-#191 stale-caret-same-window / whisper-hallucination-on-silence). S1–S9 done + QA
-passed; the macOS #161 freeze is FIXED and SHIPPED in **v0.6.2** (ADR-0027 native
-AVAudioEngine; QA PASS on the repro device); v0.6.3 (macOS `av` wheel pin) and
-v0.6.4 (README rewrite) shipped; post-#161 cleanup is DONE. Follow-ups tracked:
-#184 (Windows WASAPI), `config.audio.device` on macOS, off-main-thread `stop()`
-teardown. load-on-arm (ADR-0025) stands.
-
-Skills: `verify`/`run`, `tdd`, `diagnose`, `grill-me` (for #91). Your role: the
-macOS track needs a **real Mac** (or the user's signing spend call) — confirm
-availability with the user before picking it up.
+Skills: `tdd`, `diagnose`, `code-review`. Your role: autonomous build; each issue
+ends with a short **owner manual-QA** on Windows with the lapel mic (listed in the
+issue's acceptance criteria). Give the owner the in-chat checklist, and leave the
+issue open until they confirm.
 
 ---
 
@@ -129,6 +122,7 @@ session · **M** ≈ one focused session · **L** ≈ may span more than one.
 | **S9** | Overlay & focus UX | AFK | M | #96 #97 #163 #171 | `run`/`verify`, `code-review` | done 2026-06-23 (PRs #173/#174/#175 merged; #96/#97/#163/#171 closed; Windows QA PASS; +#177 follow-up) |
 | **S10** | macOS QA & polish | Manual-QA + AFK | L | #121 #95 #94 #93 | `verify`/`run`, `tdd`, `diagnose` | S2 (#118), S4 |
 | **S11** | Signing decision | Grill | — | #91 | `grill-me` | user spend call |
+| **DQ** | Dictation quality (silence, full stop, hallucinations) | AFK + owner QA | M each | #332 #333 #334 | `tdd`, `diagnose`, `code-review` | — (all independent) |
 | **—** | Parked backlog | — | — | #72 #80 #129 #130 #131 | `prototype` (#130 spike) | fresh go-ahead |
 
 **Critical path:** S1 → S2 (#118) → S6 / S10 (mouse hooks). **Slot S4 early** — it
@@ -343,6 +337,14 @@ Skills: <list>. Your role: <autonomous / decisions-needed / manual-QA on <device
 ```
 
 <!-- entries below -->
+
+### Dictation-quality log deep-dive + ticketing — 2026-12-05
+- **Shipped:** diagnosis only, no code. Owner reported early "silence" cut-offs that still pasted text, "yeah yeah yeah" tails, and missing final full stops.
+- **Findings:** (1) the Silence Timeout checks one RMS over the whole window against a fixed `0.01` floor. The owner's lapel mic ("Microphone (Realtek(R) Audio)") reads ambient ≈0.0027 RMS, so quiet speech averages under the floor while the VAD removed only 0.016–0.34 s of 7–10 s clips. That gave 5 false timeouts on 2026-12-05 vs 1 in the prior week, with the version and config unchanged. (2) No code strips punctuation; the omitted full stop comes from the model. (3) Transcription runs on faster-whisper defaults (`condition_on_previous_text=True`, no hallucination guards), a likely cause of repetition loops on low-SNR audio. No text example exists (logs are content-free by design).
+- **Issues:** opened #332 (Silence Timeout), #333 (final full stop, default on), #334 (repetition hallucinations), all `ready-for-agent` and independent.
+- **PRs:** this roadmap update only.
+- **QA owed:** per issue, owner on Windows with the lapel mic.
+- **Follow-ups / notes:** the owner's config has `silence_timeout_s = 6` (default 60). The OBSBOT Meet 2 mic delivered zero samples to an MME stream during diagnosis (not the device in use; noted only).
 
 ### Pre-launch fixes #188–#192 — 2026-07-16
 - **Shipped:** the five pre-launch must-fixes from the deep review, one branch +
