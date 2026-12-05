@@ -91,8 +91,9 @@ Word firing. It is cleared on cancel. It is distinct from the
 ### Most-recent dictation
 
 The exact payload of the most recent regular dictation — normalised and with
-[Replacements](#replacement) applied, i.e. the text that was (or would have been)
-pasted — held in daemon memory. Unlike [Last Paste](#last-paste) it is retained
+[Replacements](#replacement) and the [Final Full Stop](#final-full-stop)
+applied, i.e. the text that was (or would have been) pasted — held in daemon
+memory. Unlike [Last Paste](#last-paste) it is retained
 across pastes and exists even when the dictation landed nowhere (no window
 focused, or the focused control was not a text field), so it carries no
 `target_id` and does not by itself arm [Trigger Words](#trigger-word). It is what
@@ -285,6 +286,17 @@ by rules the user has consciously enabled. Ambiguous fillers (`like`,
 `you know`) are deliberately *not* removed this way — they are real words in
 context and need LLM judgement, not a blind rule. See
 [ADR-0024](docs/adr/0024-replacements-are-opt-in-no-silent-autocorrect.md).
+
+### Final Full Stop
+
+The `.` Dictatem appends to a regular dictation whose last visible character is
+a letter or digit (in any script), because Whisper often omits the closing
+period. Text that already ends in punctuation is left alone. It changes no word,
+which is how it differs from a [Replacement](#replacement). It is the last step
+before paste and is never applied to a [Trigger Word](#trigger-word) or a
+[Transform](#transform)'s output. On by default; the user can turn it off. See
+[ADR-0024](docs/adr/0024-replacements-are-opt-in-no-silent-autocorrect.md)
+(amendment of 2026-12-05).
 
 ### Clutter-proof clipboard write
 

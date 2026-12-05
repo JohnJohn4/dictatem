@@ -157,6 +157,17 @@ def _dictating_section(theme: GuideTheme, combo: str, keys: Sequence[str]) -> st
             "the pill briefly shows <i>Still working</i>. <b>Esc</b> cancels.",
             muted=True,
         )
+        # #333: the Final Full Stop is on by default; name its opt-out key.
+        + _p(
+            theme,
+            "A dictation that ends on a word gets a full stop if the speech "
+            "model left it off. To turn this off, set "
+            + _code(theme, "ensure_final_period = false")
+            + " under "
+            + _code(theme, "[paste]")
+            + " in the config file.",
+            muted=True,
+        )
     )
 
 

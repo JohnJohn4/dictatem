@@ -310,6 +310,9 @@ idle_unload_minutes = 30        # free the model's memory after this much idle t
 [behaviour]
 silence_timeout_s = 60          # auto-stop a toggle recording after this much silence
 
+[paste]
+ensure_final_period = true      # end a dictation that stops on a word with "." (false = off)
+
 [startup]
 autostart = true
 preload_model = false           # load at startup vs. when you first arm a dictation

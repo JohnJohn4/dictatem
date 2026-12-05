@@ -29,6 +29,7 @@ from dictatem.hotkey.classifier import HotkeyEvent
 from dictatem.paste.backspace_units import count_backspace_units
 from dictatem.session import DictationSession
 from dictatem.state import Command, Event, State
+from dictatem.transcribe.final_period import ensure_final_period
 from dictatem.transcribe.tail_repetition import trim_tail_for_paste
 from dictatem.transform.last_paste import LastPaste
 from dictatem.transform.recognizer import (
@@ -523,6 +524,7 @@ class DaemonCore:
         persist_autostart: Callable[[bool], None] | None = None,
         replacements: list[Replacement] | None = None,
         config_read_only: bool = False,
+        ensure_final_period: bool = False,
     ) -> None:
         self._sm = state_machine
         self._audio_capture = audio_capture
@@ -617,6 +619,10 @@ class DaemonCore:
         # paste. Trigger Word utterances are intercepted before this point, so
         # they (and the Transform output) are never rewritten.
         self._replacements = replacements or []
+        # Final Full Stop ([paste].ensure_final_period, #333): the LAST text
+        # step on that same regular-dictation path, after Replacements. The
+        # product default (on) lives in PasteConfig; main() passes it through.
+        self._ensure_final_period = ensure_final_period
         # --- Latency tip (one-shot, see ADR-0007) ---
         self._latency_monitor = latency_monitor
         # --- Autostart toggle (see ADR-0012) ---
@@ -990,6 +996,7 @@ class DaemonCore:
                     # (ADR-0024) just before this text becomes the paste payload.
                     text = self._apply_replacements(result.text)
                     text = trim_tail_for_paste(text)  # Whisper loop tails (#334)
+                    text = ensure_final_period(text) if self._ensure_final_period else text
                     # Never log dictated text content — it is private and the
                     # rotating file handler would retain it for ~7 days (S-2 /
                     # #188). Count only, mirroring the Transform path below.
@@ -2697,6 +2704,7 @@ def _run_daemon(adapters: _PlatformAdapters) -> None:
         persist_autostart=_persist_autostart,
         replacements=replacements,
         config_read_only=config_report.write_protected,
+        ensure_final_period=config.paste.ensure_final_period,
     )
     # One startup notification for a non-empty Config Load Report (#238),
     # deferred like the CPU-fallback one below: a balloon needs a visible icon
