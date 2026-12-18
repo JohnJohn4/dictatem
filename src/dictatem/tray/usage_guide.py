@@ -226,8 +226,9 @@ def _trigger_words_section(
             "<b>Clean up your last dictation:</b> say <i>polish</i> on its own "
             "just after dictating and Dictatem rewrites what you pasted — removing "
             "filler and false starts and tightening the wording while keeping your "
-            "meaning and voice. <i>summarize</i> condenses it instead. Both ship "
-            "built in and need the Transform (Ollama) set up.",
+            "meaning and voice. <i>summarize</i> condenses it instead, and "
+            "<i>email</i> lays it out as an email with a greeting and sign-off. "
+            "All three ship built in and need the Transform (Ollama) set up.",
         )
         # #248: the Borderline outcome and its workaround.
         + _p(

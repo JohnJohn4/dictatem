@@ -158,8 +158,9 @@ flowchart LR
     W --> R["Local LLM rewrites<br/>the paste in place"]
 ```
 
-Two triggers ship by default — **`polish`** (clean up filler and false starts)
-and **`summarize`** (condense to notes). This feature is **off until you set up
+Three triggers ship by default — **`polish`** (clean up filler and false starts),
+**`summarize`** (condense to notes), and **`email`** (lay it out as an email:
+greeting, tidy paragraphs, sign-off). This feature is **off until you set up
 [Ollama](#trigger-words-setup-ollama)** yourself. Add your own triggers by
 dropping a markdown prompt file into `~/.dictatem/prompts/`.
 
@@ -669,4 +670,4 @@ active), see the dependency-probe and end-to-end test in
 
 ## License
 
-MIT
+[MIT](LICENSE) © Matavex Pty Ltd

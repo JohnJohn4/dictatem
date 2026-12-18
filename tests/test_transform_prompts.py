@@ -255,3 +255,16 @@ class TestShippedDefaults:
         assert "voice" in body
         # Distinguishes it from summarize: a cleanup, explicitly not a summary.
         assert "not a summary" in body
+
+    def test_bundled_email_is_loadable(self, tmp_path: Path) -> None:
+        # The default email Transform: both spellings register and share one
+        # body that lays the dictation out as an email ending at the sign-off,
+        # so the cursor lands where the sender types their name.
+        bootstrap_prompts(tmp_path, default_prompts_dir())
+        aliases = load_prompts_dir(tmp_path)
+        assert "email" in aliases
+        assert "e-mail" in aliases
+        assert aliases["email"] == aliases["e-mail"]
+        body = aliases["email"]
+        assert "Kind regards," in body
+        assert "subject line" in body
