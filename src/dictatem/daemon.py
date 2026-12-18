@@ -1108,7 +1108,11 @@ class DaemonCore:
         if isinstance(decision.target, BuiltinAction):
             self._builtin_action_handlers[decision.target.name](now_ms=now_ms)
         else:
-            self._handle_trigger_fire(decision.target.prompt, now_ms=now_ms)
+            self._handle_trigger_fire(
+                decision.target.prompt,
+                keep_line_breaks=decision.target.keep_line_breaks,
+                now_ms=now_ms,
+            )
 
     def _handle_borderline(
         self, decision: Borderline, utterance: Utterance, audio: AudioChunk
@@ -1232,8 +1236,13 @@ class DaemonCore:
         commands = self._sm.handle(Event.TRANSCRIPTION_DONE, now_ms=now_ms)
         self._execute_commands(commands, now_ms=now_ms)
 
-    def _handle_trigger_fire(self, prompt: str, *, now_ms: int) -> None:
+    def _handle_trigger_fire(
+        self, prompt: str, *, keep_line_breaks: bool = False, now_ms: int
+    ) -> None:
         """Run a Transform on the Last Paste; defer the SM event until it returns.
+
+        *keep_line_breaks* is the Prompt File's ``line_breaks: true`` flag: the
+        output keeps its line breaks and is pasted, not typed (ADR-0033).
 
         Safety rails (foreground target + TTL) gate the call. On rail failure
         the transcription leg is closed with EMPTY_RESULT so the existing
@@ -1292,7 +1301,7 @@ class DaemonCore:
             except Exception as exc:
                 q.put((epoch, "transform_unexpected", exc))
             else:
-                q.put((epoch, "ok", (out, captured.backspace_units)))
+                q.put((epoch, "ok", (out, captured.backspace_units, keep_line_breaks)))
 
         t = threading.Thread(
             target=_worker, daemon=True, name="transform-worker"
@@ -1316,7 +1325,7 @@ class DaemonCore:
 
         try:
             if kind == "ok":
-                text, replace_chars = data  # type: ignore[misc]
+                text, replace_chars, keep_line_breaks = data  # type: ignore[misc]
                 logger.info(
                     "Transform complete (%d chars), replacing %d chars",
                     len(text),
@@ -1324,6 +1333,7 @@ class DaemonCore:
                 )
                 self._session.text_to_paste = text
                 self._session.pending_replace_chars = replace_chars
+                self._session.pending_keep_line_breaks = keep_line_breaks
                 # The model just generated, so it is resident: a follow-up
                 # trigger within keep_alive is "computing", not "loading" (#74).
                 self._llm_warm_until_ms = now_ms + self._llm_keep_alive_ms
@@ -1420,6 +1430,8 @@ class DaemonCore:
     def _do_paste(self, *, now_ms: int = 0) -> None:
         replace = self._session.pending_replace_chars
         self._session.pending_replace_chars = 0
+        keep_line_breaks = self._session.pending_keep_line_breaks
+        self._session.pending_keep_line_breaks = False
 
         if (
             self._session.text_to_paste
@@ -1430,7 +1442,9 @@ class DaemonCore:
             from dictatem.paste.focus_drift import focus_drifted
             from dictatem.paste.pipeline import normalize_pasted_text, paste
 
-            normalized = normalize_pasted_text(self._session.text_to_paste)
+            normalized = normalize_pasted_text(
+                self._session.text_to_paste, keep_line_breaks=keep_line_breaks
+            )
             current_target_id = self._foreground.capture()
 
             # Focus-drift detect-and-hold (ADR-0026 / #97): for a REGULAR
@@ -1504,6 +1518,7 @@ class DaemonCore:
                     keystroke=self._keystroke,
                     foreground=self._foreground,
                     replace_chars=replace,
+                    keep_line_breaks=keep_line_breaks,
                     # One captured target drives the drift check, the focus
                     # restore, AND the Last Paste below — so they can't disagree
                     # from re-capturing the foreground at slightly different
@@ -2666,6 +2681,7 @@ def _run_daemon(adapters: _PlatformAdapters) -> None:
         prompt_aliases,
         paste_aliases=paste_aliases,
         fuzzy_matching=config.trigger_words.fuzzy_matching,
+        line_break_aliases=loaded_prompts.line_break_aliases,
     )
 
     overlay_state = OverlayState(

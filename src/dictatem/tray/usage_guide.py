@@ -227,7 +227,8 @@ def _trigger_words_section(
             "just after dictating and Dictatem rewrites what you pasted — removing "
             "filler and false starts and tightening the wording while keeping your "
             "meaning and voice. <i>summarize</i> condenses it instead, and "
-            "<i>email</i> lays it out as an email with a greeting and sign-off. "
+            "<i>email</i> lays it out as an email, on separate lines, with a "
+            "greeting and sign-off. "
             "All three ship built in and need the Transform (Ollama) set up.",
         )
         # #248: the Borderline outcome and its workaround.

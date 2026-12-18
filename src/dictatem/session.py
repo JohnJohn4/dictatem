@@ -27,6 +27,9 @@ class DictationSession:
         # Characters the paste must first backspace over (Trigger Fire); 0 for
         # a regular dictation.
         self.pending_replace_chars: int = 0
+        # The pending paste keeps its line breaks (a Trigger Fire whose Prompt
+        # File sets ``line_breaks: true``, ADR-0033); False for everything else.
+        self.pending_keep_line_breaks: bool = False
         # Foreground identity captured at record-start — the focus-drift
         # anchor (ADR-0026 / #97). A comparison token only, never refocused.
         self.record_start_target_id: int | None = None
@@ -50,5 +53,6 @@ class DictationSession:
         self.transcription_outstanding = False
         self.transform_outstanding = False
         self.pending_replace_chars = 0
+        self.pending_keep_line_breaks = False
         self.record_start_target_id = None
         self.text_to_paste = None

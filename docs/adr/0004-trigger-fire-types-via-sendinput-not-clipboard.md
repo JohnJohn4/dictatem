@@ -81,3 +81,12 @@ to clean up after itself.
   phase, so the delay stays bounded (about 3 s for a 2,000-character
   rewrite). That avoids the open-ended "sleep proportional to N" rejected
   above.
+
+## Amendment (2026-12-18): one opt-in case pastes instead
+
+A Prompt File that sets `line_breaks: true` gets its Transform output pasted
+(Backspaces, then clipboard + Ctrl+V) when it contains a line break, because a
+typed newline is the Enter key. The #23 race described above was re-measured
+and is closed by the deferred clipboard restore (#66). Everything else in this
+ADR still holds, and every Trigger Fire without the flag is typed as before.
+See [ADR-0033](0033-trigger-fire-pastes-a-replacement-that-keeps-line-breaks.md).

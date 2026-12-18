@@ -94,10 +94,15 @@ class BuiltinAction:
 
 @dataclass(frozen=True)
 class TransformTarget:
-    """A Transform target: the matched (normalised) Alias and its prompt body."""
+    """A Transform target: the matched (normalised) Alias and its prompt body.
+
+    ``keep_line_breaks`` is the Prompt File's ``line_breaks: true`` flag: the
+    Transform output keeps its line breaks instead of being flattened.
+    """
 
     alias: str
     prompt: str
+    keep_line_breaks: bool = False
 
 
 TriggerTarget = BuiltinAction | TransformTarget
@@ -157,6 +162,8 @@ class TriggerWordRecognizer:
     fuzzily just like ``paste`` itself and shadow same-named Prompt File
     aliases. *fuzzy_matching* (``[trigger_words].fuzzy_matching``, default on)
     enables the fuzzy tier; off restores exact-only matching.
+    *line_break_aliases* are the Prompt File aliases whose Transform output
+    keeps its line breaks (``line_breaks: true``, ADR-0033).
     """
 
     def __init__(
@@ -165,6 +172,7 @@ class TriggerWordRecognizer:
         *,
         paste_aliases: Iterable[str] = (),
         fuzzy_matching: bool = True,
+        line_break_aliases: Iterable[str] = (),
     ) -> None:
         # Re-normalise the supplied aliases so callers can pass the surface
         # form they expect (e.g. "summarize", "Summarize.") without each
@@ -172,6 +180,9 @@ class TriggerWordRecognizer:
         self._transforms: dict[str, str] = {
             normalise_alias(k): v for k, v in prompt_aliases.items() if normalise_alias(k)
         }
+        self._line_break_aliases = frozenset(
+            normalise_alias(a) for a in line_break_aliases
+        )
         # User aliases for the built-in `paste` action ([trigger_words].
         # paste_aliases, #250): alias -> built-in action word.
         self._builtin_aliases: dict[str, str] = {w: w for w in BUILTIN_ACTION_WORDS}
@@ -191,8 +202,8 @@ class TriggerWordRecognizer:
             for alias, action in sorted(self._builtin_aliases.items())
         ]
         transforms = [
-            (alias, TransformTarget(alias=alias, prompt=prompt))
-            for alias, prompt in self._transforms.items()
+            (alias, self._transform_target(alias))
+            for alias in self._transforms
             if alias not in self._builtin_aliases
         ]
         self._fuzzy_lexicon: list[tuple[str, str, TriggerTarget]] = [
@@ -210,10 +221,17 @@ class TriggerWordRecognizer:
             if key in self._builtin_aliases:
                 return Fire(BuiltinAction(self._builtin_aliases[key]))
             if transforms_armed and key in self._transforms:
-                return Fire(TransformTarget(alias=key, prompt=self._transforms[key]))
+                return Fire(self._transform_target(key))
         if self._fuzzy_matching:
             return self._decide_fuzzy(utterance, transforms_armed=transforms_armed)
         return Dictation()
+
+    def _transform_target(self, alias: str) -> TransformTarget:
+        return TransformTarget(
+            alias=alias,
+            prompt=self._transforms[alias],
+            keep_line_breaks=alias in self._line_break_aliases,
+        )
 
     def confirm(
         self, borderline: Borderline, utterance: Utterance, *, transforms_armed: bool

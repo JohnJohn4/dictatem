@@ -12,6 +12,10 @@ system prompt::
     ---
     You are a text condenser...
 
+An optional ``line_breaks: true`` line in the frontmatter makes the Transform's
+output keep its line breaks (ADR-0033); without it they are flattened to
+spaces, as for regular dictation.
+
 The filename is informational only — Aliases in frontmatter are the
 single source of truth.
 """
@@ -20,7 +24,7 @@ from __future__ import annotations
 
 import logging
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from dictatem.transform.alias import normalise_alias
@@ -32,6 +36,9 @@ logger = logging.getLogger(__name__)
 class ParsedPromptFile:
     aliases: list[str]
     body: str
+    # ``line_breaks: true`` in the frontmatter: the Transform output keeps its
+    # line breaks instead of having them flattened to spaces (ADR-0033).
+    line_breaks: bool = False
 
 
 def parse_prompt_file(content: str, *, source: str = "<string>") -> ParsedPromptFile | None:
@@ -75,7 +82,9 @@ def parse_prompt_file(content: str, *, source: str = "<string>") -> ParsedPrompt
         logger.warning("Prompt file %s: 'aliases' list is empty — skipping", source)
         return None
 
-    return ParsedPromptFile(aliases=aliases, body=body)
+    return ParsedPromptFile(
+        aliases=aliases, body=body, line_breaks=_parse_line_breaks(fm_block, source)
+    )
 
 
 def _parse_aliases(fm_block: str) -> list[str] | None:
@@ -106,6 +115,27 @@ def _parse_aliases(fm_block: str) -> list[str] | None:
     return None
 
 
+def _parse_line_breaks(fm_block: str, source: str) -> bool:
+    """Read the optional ``line_breaks: true|false`` key; off unless ``true``.
+
+    Any other value is treated as off and warned about, so a typo can never
+    switch line breaks on by accident.
+    """
+    for raw_line in fm_block.splitlines():
+        key, sep, value = raw_line.strip().partition(":")
+        if not sep or key.strip() != "line_breaks":
+            continue
+        flag = _strip_quotes(value.strip()).lower()
+        if flag in ("true", "false"):
+            return flag == "true"
+        logger.warning(
+            "Prompt file %s: 'line_breaks' must be true or false — treating it as false",
+            source,
+        )
+        return False
+    return False
+
+
 def _strip_quotes(token: str) -> str:
     if len(token) >= 2 and token[0] == token[-1] and token[0] in ("'", '"'):
         return token[1:-1]
@@ -115,10 +145,15 @@ def _strip_quotes(token: str) -> str:
 
 @dataclass(frozen=True)
 class LoadedPrompts:
-    """A loaded prompts folder: alias → body, plus each alias's file name."""
+    """A loaded prompts folder: alias → body, plus each alias's file name.
+
+    ``line_break_aliases`` are the aliases whose Prompt File sets
+    ``line_breaks: true``.
+    """
 
     aliases: dict[str, str]
     sources: dict[str, str]
+    line_break_aliases: set[str] = field(default_factory=set)
 
     def aliases_by_file(self) -> dict[str, list[str]]:
         """File name → its registered aliases, in load order (#251)."""
@@ -177,6 +212,8 @@ def load_prompts(directory: Path) -> LoadedPrompts:
                 continue
             result[key] = parsed.body
             sources[key] = path.name
+            if parsed.line_breaks:
+                loaded.line_break_aliases.add(key)
 
     return loaded
 

@@ -17,6 +17,8 @@ from dictatem.transform.prompts import (
 if TYPE_CHECKING:
     from pathlib import Path
 
+    import pytest
+
 
 class TestParsePromptFile:
     def test_valid_file_returns_aliases_and_body(self) -> None:
@@ -268,3 +270,51 @@ class TestShippedDefaults:
         body = aliases["email"]
         assert "Kind regards," in body
         assert "subject line" in body
+
+
+class TestLineBreaksFlag:
+    """``line_breaks: true`` in the frontmatter opts a Prompt File's Transform
+    output into keeping its line breaks (ADR-0033). Off unless set."""
+
+    def test_absent_flag_means_flattened(self) -> None:
+        result = parse_prompt_file("---\naliases: [polish]\n---\nbody")
+        assert result is not None
+        assert result.line_breaks is False
+
+    def test_true_is_parsed(self) -> None:
+        result = parse_prompt_file("---\naliases: [email]\nline_breaks: true\n---\nbody")
+        assert result is not None
+        assert result.line_breaks is True
+        assert result.aliases == ["email"]
+        assert result.body == "body"
+
+    def test_false_is_parsed(self) -> None:
+        result = parse_prompt_file("---\nline_breaks: False\naliases: [email]\n---\nbody")
+        assert result is not None
+        assert result.line_breaks is False
+
+    def test_unrecognised_value_is_off_and_warned(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level(logging.WARNING):
+            result = parse_prompt_file(
+                "---\naliases: [email]\nline_breaks: maybe\n---\nbody", source="x.md"
+            )
+        assert result is not None
+        assert result.line_breaks is False
+        assert "line_breaks" in caplog.text
+        assert "x.md" in caplog.text
+
+    def test_loader_reports_which_aliases_keep_line_breaks(self, tmp_path: Path) -> None:
+        (tmp_path / "a.md").write_text(
+            "---\naliases: [email, E-Mail]\nline_breaks: true\n---\nA", encoding="utf-8"
+        )
+        (tmp_path / "b.md").write_text("---\naliases: [polish]\n---\nB", encoding="utf-8")
+        loaded = load_prompts(tmp_path)
+        assert loaded.line_break_aliases == {"email", "e-mail"}
+
+    def test_only_the_bundled_email_prompt_keeps_line_breaks(self, tmp_path: Path) -> None:
+        bootstrap_prompts(tmp_path, default_prompts_dir())
+        loaded = load_prompts(tmp_path)
+        assert loaded.line_break_aliases == {"email", "e-mail"}
+        assert {"polish", "cleanup", "summarize", "summarise"} <= set(loaded.aliases)

@@ -36,6 +36,9 @@ their prompt, and lets users refine prompts without editing source.
   files survive `pip install`). On first daemon start we copy any missing
   defaults into `~/.dictatem/prompts/`, mirroring the `config.toml`
   bootstrap pattern, so user edits survive upgrades.
+- The frontmatter has one optional key besides `aliases`: `line_breaks: true`
+  keeps the Transform output's line breaks
+  ([ADR-0033](0033-trigger-fire-pastes-a-replacement-that-keeps-line-breaks.md)).
 - The filename has no runtime meaning. Aliases declared in frontmatter are
   the single source of truth. A file with no aliases — or with malformed
   frontmatter — is skipped with a warning at startup.
