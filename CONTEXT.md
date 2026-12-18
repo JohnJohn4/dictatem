@@ -112,7 +112,8 @@ recovery applies. See
 
 The state that belongs to **one** dictation, from record-start to its paste (or
 its cancel): whether a transcription or a [Transform](#transform) result is still
-outstanding, the pending replace count, the record-start foreground identity
+outstanding, the pending replace count and whether the pending text keeps its
+line breaks, the record-start foreground identity
 (the focus-drift anchor), and the text waiting to paste. Each session has an
 **epoch**, a monotonically increasing integer: starting a recording begins a new
 session and bumps it; cancel and error recovery end the session, bump it again,
@@ -330,8 +331,9 @@ clutter-proof write and restore. See
 
 ### Clipboard Snapshot
 
-The opaque saved copy of the user's clipboard that the regular-dictation paste
-takes before borrowing the clipboard and writes back afterwards (a
+The opaque saved copy of the user's clipboard that a paste (regular dictation,
+or a [Trigger Fire](#trigger-fire) that keeps line breaks) takes before
+borrowing the clipboard and writes back afterwards (a
 [clutter-proof](#clutter-proof-clipboard-write) restore). It holds every format
 that could be safely captured, as raw bytes in the clipboard's own order —
 images, file copies, HTML, rich text and plain text — and nothing between `save`

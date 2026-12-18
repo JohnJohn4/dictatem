@@ -91,8 +91,11 @@ is cheap and the text lands sooner with it.
 - A kept-line-breaks Trigger Fire touches the clipboard, so it uses the
   [clutter-proof write](../../CONTEXT.md#clutter-proof-clipboard-write) and the
   [Clipboard Snapshot](../../CONTEXT.md#clipboard-snapshot) restore like regular
-  dictation. The clipboard is written *before* any Backspace, so a clipboard
-  failure leaves the Last Paste on screen untouched.
+  dictation. The clipboard is written *before* any Backspace, so on Windows a
+  clipboard failure leaves the Last Paste on screen untouched and still armed
+  for a retry.
+- A flagged result that is empty after normalisation is discarded with the
+  error flash and nothing is deleted.
 - The Backspace Unit count assumes the target shows each `\n` as one line
   break that one Backspace removes. That held in Chrome. An editor that
   reformats pasted text (auto-indent, list continuation, a collapsed-paste
@@ -100,4 +103,6 @@ is cheap and the text lands sooner with it.
 - **macOS is unverified.** The pipeline is shared, so with the flag set macOS
   posts the Backspaces, waits 40 ms and sends Cmd+V. Without the flag its
   behaviour is unchanged. Nobody has run the new path on a Mac; whether
-  unpaced CGEvent Backspaces finish before Cmd+V there is not known.
+  unpaced CGEvent Backspaces finish before Cmd+V there is not known. The macOS
+  clipboard adapter only logs a rejected pasteboard write, so in that case the
+  Backspaces and Cmd+V would still go out and paste the user's old clipboard.

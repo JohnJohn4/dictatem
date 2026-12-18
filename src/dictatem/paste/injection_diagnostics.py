@@ -42,7 +42,9 @@ def keys_down(is_down: dict[int, bool]) -> tuple[str, ...]:
 class InjectionSnapshot:
     """Window and input state around one injection. No dictated text."""
 
-    kind: str  # "paste" (clipboard + Ctrl+V) or "trigger-fire" (typed)
+    # "paste" (clipboard + Ctrl+V), "trigger-fire" (typed) or
+    # "trigger-fire-paste" (Backspaces, then clipboard + Ctrl+V; ADR-0033)
+    kind: str
     target_hwnd: int
     foreground_after_hwnd: int | None  # GetForegroundWindow right after SendInput
     gui_flags: int | None  # target GUI thread's GetGUIThreadInfo flags

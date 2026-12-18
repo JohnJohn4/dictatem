@@ -1233,6 +1233,7 @@ class DaemonCore:
         # replacement), and _do_paste records the new Last Paste.
         self._session.text_to_paste = self._most_recent_dictation
         self._session.pending_replace_chars = 0
+        self._session.pending_keep_line_breaks = False
         commands = self._sm.handle(Event.TRANSCRIPTION_DONE, now_ms=now_ms)
         self._execute_commands(commands, now_ms=now_ms)
 
@@ -1499,6 +1500,15 @@ class DaemonCore:
                 self._flash_error_and_settle()
                 return
 
+            # A Transform that keeps line breaks can normalise to nothing (the
+            # model returned only whitespace). Sending the Backspaces would
+            # erase the Last Paste and put nothing back, so discard it like a
+            # failed rail; the Last Paste stays armed (ADR-0033).
+            if replace > 0 and not normalized:
+                logger.warning("Trigger Fire discarded: the Transform output was empty")
+                self._flash_error_and_settle()
+                return
+
             # Retain regular dictation for voice/tray recovery (ADR-0023 / #119)
             # BEFORE attempting the paste (#190). If paste() raises (clipboard
             # contention after the open retries, or an OSError from save()), the
@@ -1554,7 +1564,11 @@ class DaemonCore:
                 # win32/mac clipboard). A regular dictation's text is already in
                 # the Most-recent buffer (written above), so it is recoverable by
                 # saying "paste" or via the tray item; a Trigger Fire's Transform
-                # output is not retained (#119), so nothing is held for it. Show
+                # output is not retained (#119), so nothing is held for it. Only a
+                # Trigger Fire that keeps line breaks touches the clipboard
+                # (ADR-0033), and it writes the clipboard BEFORE any Backspace, so
+                # its Last Paste is still on screen: leave it armed for a retry,
+                # as the modifiers-held branch above does. Show
                 # the Held signal for a dictation (#239) or the error flash for a
                 # Trigger Fire, and settle WITHOUT re-raising, so the signal isn't
                 # immediately hidden by _recover_to_idle, and do not arm Trigger
@@ -1569,10 +1583,10 @@ class DaemonCore:
                     "" if replace else " — held for recovery",
                     exc_info=True,
                 )
-                self._last_paste = None
                 if replace:
                     self._flash_error_and_settle()
                 else:
+                    self._last_paste = None
                     self._hold_and_settle()
                 return
 

@@ -1135,3 +1135,55 @@ class TestTriggerFireKeepsLineBreaks:
         _cycle(core, start_ms=4_000, end_ms=5_000)
 
         assert _set_texts(clipboard)[-1] == "line one line two "
+
+    def test_clipboard_failure_deletes_nothing_and_leaves_the_last_paste_armed(
+        self,
+        core: DaemonCore,
+        backend: FakeTranscriberBackend,
+        transform_backend: FakeTransformBackend,
+        keystroke: FakeKeystrokeSender,
+        clipboard: FakeClipboardIO,
+        overlay: FakeOverlayRenderer,
+    ) -> None:
+        backend._result = "hi lauren um the report is late"
+        _cycle(core, start_ms=0, end_ms=1_000)
+
+        clipboard._open_failures_remaining = 5  # every retry of this paste fails
+        backend._result = "email"
+        transform_backend.queue_result(EMAIL_OUT)
+        _cycle(core, start_ms=2_000, end_ms=3_000)
+
+        assert keystroke.backspace_counts == []
+        assert overlay.calls.count(("show_error",)) == 1
+
+        # Saying "email" again works: the Last Paste is still armed.
+        backend._result = "email"
+        transform_backend.queue_result(EMAIL_OUT)
+        _cycle(core, start_ms=4_000, end_ms=5_000)
+
+        assert keystroke.backspace_counts == [32]
+        assert _set_texts(clipboard)[-1] == EMAIL_PASTED
+
+    def test_empty_result_is_discarded_and_deletes_nothing(
+        self,
+        core: DaemonCore,
+        backend: FakeTranscriberBackend,
+        transform_backend: FakeTransformBackend,
+        keystroke: FakeKeystrokeSender,
+        overlay: FakeOverlayRenderer,
+    ) -> None:
+        backend._result = "hi lauren um the report is late"
+        _cycle(core, start_ms=0, end_ms=1_000)
+
+        backend._result = "email"
+        transform_backend.queue_result(" \n\n ")
+        _cycle(core, start_ms=2_000, end_ms=3_000)
+
+        assert keystroke.backspace_counts == []
+        assert keystroke.typed_texts == []
+        assert overlay.calls.count(("show_error",)) == 1
+
+        backend._result = "polish"
+        transform_backend.queue_result("Polished.")
+        _cycle(core, start_ms=4_000, end_ms=5_000)
+        assert keystroke.backspace_counts == [32]

@@ -230,9 +230,26 @@ def bootstrap_prompts(target: Path, source: Path) -> None:
         logger.warning("Default prompts directory %s not found — skipping bootstrap", source)
         return
 
+    # Aliases the user's folder already declares. A default that arrives in a
+    # later release (e.g. email.md) must not take a Trigger Word away from a
+    # Prompt File the user wrote: collisions go to the first file by name.
+    taken = set(load_prompts(target).aliases)
     for default_path in sorted(source.glob("*.md")):
         dest = target / default_path.name
         if dest.exists():
+            continue
+        parsed = parse_prompt_file(
+            default_path.read_text(encoding="utf-8"), source=str(default_path)
+        )
+        clash = sorted(
+            {normalise_alias(a) for a in parsed.aliases} & taken if parsed else ()
+        )
+        if clash:
+            logger.info(
+                "Default prompt %s not added: your prompts already use %s",
+                default_path.name,
+                ", ".join(clash),
+            )
             continue
         shutil.copy2(default_path, dest)
         logger.info("Bootstrapped default prompt %s → %s", default_path.name, dest)

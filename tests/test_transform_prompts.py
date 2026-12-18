@@ -318,3 +318,23 @@ class TestLineBreaksFlag:
         loaded = load_prompts(tmp_path)
         assert loaded.line_break_aliases == {"email", "e-mail"}
         assert {"polish", "cleanup", "summarize", "summarise"} <= set(loaded.aliases)
+
+
+class TestBootstrapRespectsUserAliases:
+    def test_new_default_is_not_added_over_a_users_own_alias(self, tmp_path: Path) -> None:
+        # An upgrade brings a new bundled email.md; the user already has their
+        # own `email` Trigger Word in a file that sorts after it.
+        target = tmp_path / "prompts"
+        target.mkdir()
+        (target / "my-email.md").write_text(
+            "---\naliases: [Email]\n---\nMY OWN EMAIL PROMPT", encoding="utf-8"
+        )
+        bootstrap_prompts(target, default_prompts_dir())
+
+        assert not (target / "email.md").exists()
+        loaded = load_prompts(target)
+        assert loaded.aliases["email"] == "MY OWN EMAIL PROMPT"
+        assert loaded.line_break_aliases == set()
+        # Unrelated defaults still arrive.
+        assert (target / "polish.md").exists()
+        assert (target / "summarize.md").exists()

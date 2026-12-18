@@ -233,7 +233,7 @@ def paste(
     """
     normalized = normalize_pasted_text(text, keep_line_breaks=keep_line_breaks)
     # The typed path must never see a line break: typed, it is the Enter key.
-    typed = replace_chars > 0 and "\n" not in normalized
+    type_replacement = replace_chars > 0 and "\n" not in normalized
     if target_id is None:
         target_id = foreground.capture()
     logger.info(
@@ -245,7 +245,7 @@ def paste(
 
     _wait_for_modifier_release(keystroke, clock=clock, sleep=sleep)
 
-    if typed:
+    if type_replacement:
         # Typed-replacement path: no clipboard, no settle, no race.
         foreground.restore(target_id)
         keystroke.send_backspaces(replace_chars)
