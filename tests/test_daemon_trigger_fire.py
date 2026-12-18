@@ -1055,3 +1055,135 @@ class TestBusyNudge:
         assert keystroke.total_backspaces == 17  # len("the verbose text ")
         assert keystroke.typed_texts == ["CONDENSED "]
         assert sm.state is State.IDLE
+
+
+# ── Line breaks: a Prompt File with `line_breaks: true` (ADR-0033) ───
+
+EMAIL_PROMPT = "SYSTEM: lay this out as an email."
+POLISH_PROMPT = "SYSTEM: polish this text."
+EMAIL_OUT = "Hi Lauren,\r\n\r\nThe report is late.\n\nKind regards,\n"
+EMAIL_PASTED = "Hi Lauren,\n\nThe report is late.\n\nKind regards,"
+
+
+class TestTriggerFireKeepsLineBreaks:
+    @pytest.fixture
+    def trigger_recognizer(self) -> TriggerWordRecognizer:
+        return TriggerWordRecognizer(
+            {"email": EMAIL_PROMPT, "polish": POLISH_PROMPT},
+            line_break_aliases=["email"],
+        )
+
+    def test_email_is_backspaced_then_pasted_with_its_line_breaks(
+        self,
+        core: DaemonCore,
+        backend: FakeTranscriberBackend,
+        transform_backend: FakeTransformBackend,
+        keystroke: FakeKeystrokeSender,
+        clipboard: FakeClipboardIO,
+    ) -> None:
+        backend._result = "hi lauren um the report is late"
+        _cycle(core, start_ms=0, end_ms=1_000)
+
+        backend._result = "email"
+        transform_backend.queue_result(EMAIL_OUT)
+        _cycle(core, start_ms=2_000, end_ms=3_000)
+
+        # 31 chars + the trailing space of a regular dictation.
+        assert keystroke.events == [("paste", 1), ("backspaces", 32), ("paste", 1)]
+        assert keystroke.typed_texts == []  # a typed newline would be Enter
+        assert _set_texts(clipboard)[-1] == EMAIL_PASTED
+
+    def test_polish_after_email_erases_the_multi_line_result_exactly(
+        self,
+        core: DaemonCore,
+        backend: FakeTranscriberBackend,
+        transform_backend: FakeTransformBackend,
+        keystroke: FakeKeystrokeSender,
+    ) -> None:
+        backend._result = "hi lauren um the report is late"
+        _cycle(core, start_ms=0, end_ms=1_000)
+        backend._result = "email"
+        transform_backend.queue_result(EMAIL_OUT)
+        _cycle(core, start_ms=2_000, end_ms=3_000)
+
+        backend._result = "polish"
+        transform_backend.queue_result("Hi Lauren,\n\nPolished.")
+        _cycle(core, start_ms=4_000, end_ms=5_000)
+
+        # "Hi Lauren," 10 + 2 breaks + "The report is late." 19 + 2 breaks +
+        # "Kind regards," 13 = 46 Backspace Units; no trailing space.
+        assert keystroke.backspace_counts == [32, 46]
+        # polish has no flag: its output is flattened and typed, as before.
+        assert keystroke.typed_texts == ["Hi Lauren,  Polished. "]
+        # The Transform saw the multi-line Last Paste.
+        assert transform_backend.calls[-1] == (EMAIL_PASTED, POLISH_PROMPT)
+
+    def test_flag_does_not_leak_into_the_next_regular_dictation(
+        self,
+        core: DaemonCore,
+        backend: FakeTranscriberBackend,
+        transform_backend: FakeTransformBackend,
+        clipboard: FakeClipboardIO,
+    ) -> None:
+        backend._result = "first"
+        _cycle(core, start_ms=0, end_ms=1_000)
+        backend._result = "email"
+        transform_backend.queue_result(EMAIL_OUT)
+        _cycle(core, start_ms=2_000, end_ms=3_000)
+
+        backend._result = "line one\nline two"
+        _cycle(core, start_ms=4_000, end_ms=5_000)
+
+        assert _set_texts(clipboard)[-1] == "line one line two "
+
+    def test_clipboard_failure_deletes_nothing_and_leaves_the_last_paste_armed(
+        self,
+        core: DaemonCore,
+        backend: FakeTranscriberBackend,
+        transform_backend: FakeTransformBackend,
+        keystroke: FakeKeystrokeSender,
+        clipboard: FakeClipboardIO,
+        overlay: FakeOverlayRenderer,
+    ) -> None:
+        backend._result = "hi lauren um the report is late"
+        _cycle(core, start_ms=0, end_ms=1_000)
+
+        clipboard._open_failures_remaining = 5  # every retry of this paste fails
+        backend._result = "email"
+        transform_backend.queue_result(EMAIL_OUT)
+        _cycle(core, start_ms=2_000, end_ms=3_000)
+
+        assert keystroke.backspace_counts == []
+        assert overlay.calls.count(("show_error",)) == 1
+
+        # Saying "email" again works: the Last Paste is still armed.
+        backend._result = "email"
+        transform_backend.queue_result(EMAIL_OUT)
+        _cycle(core, start_ms=4_000, end_ms=5_000)
+
+        assert keystroke.backspace_counts == [32]
+        assert _set_texts(clipboard)[-1] == EMAIL_PASTED
+
+    def test_empty_result_is_discarded_and_deletes_nothing(
+        self,
+        core: DaemonCore,
+        backend: FakeTranscriberBackend,
+        transform_backend: FakeTransformBackend,
+        keystroke: FakeKeystrokeSender,
+        overlay: FakeOverlayRenderer,
+    ) -> None:
+        backend._result = "hi lauren um the report is late"
+        _cycle(core, start_ms=0, end_ms=1_000)
+
+        backend._result = "email"
+        transform_backend.queue_result(" \n\n ")
+        _cycle(core, start_ms=2_000, end_ms=3_000)
+
+        assert keystroke.backspace_counts == []
+        assert keystroke.typed_texts == []
+        assert overlay.calls.count(("show_error",)) == 1
+
+        backend._result = "polish"
+        transform_backend.queue_result("Polished.")
+        _cycle(core, start_ms=4_000, end_ms=5_000)
+        assert keystroke.backspace_counts == [32]

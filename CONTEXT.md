@@ -112,7 +112,8 @@ recovery applies. See
 
 The state that belongs to **one** dictation, from record-start to its paste (or
 its cancel): whether a transcription or a [Transform](#transform) result is still
-outstanding, the pending replace count, the record-start foreground identity
+outstanding, the pending replace count and whether the pending text keeps its
+line breaks, the record-start foreground identity
 (the focus-drift anchor), and the text waiting to paste. Each session has an
 **epoch**, a monotonically increasing integer: starting a recording begins a new
 session and bumps it; cancel and error recovery end the session, bump it again,
@@ -200,6 +201,12 @@ A markdown file under `~/.dictatem/prompts/` that declares one
 The daemon globs every `*.md` in this folder at startup and builds a flat
 map from each alias to its prompt body.
 
+A Prompt File may also set `line_breaks: true` in its frontmatter. Its
+Transform output then **keeps its line breaks** instead of having them
+flattened to spaces, and ends with no trailing space. Off unless set; of the
+bundled files only `email` sets it. See
+[ADR-0033](docs/adr/0033-trigger-fire-pastes-a-replacement-that-keeps-line-breaks.md).
+
 ### Transform
 
 A pure-text operation: input is the current [Last Paste](#last-paste) text,
@@ -229,10 +236,16 @@ either point discards the fire so backspaces never land in the wrong window.
 
 Replacement is done by sending one backspace per
 [Backspace Unit](#backspace-unit) of the Last Paste (post-normalisation, which
-includes NFC composition) and pasting the Transform output. The
-Transform output then itself becomes the new [Last Paste](#last-paste),
+includes NFC composition) and then **typing** the Transform output
+([ADR-0004](docs/adr/0004-trigger-fire-types-via-sendinput-not-clipboard.md)).
+The one exception: output that keeps line breaks (a [Prompt File](#prompt-file)
+with `line_breaks: true`) is **pasted** after the Backspaces, because a typed
+line break is the Enter key
+([ADR-0033](docs/adr/0033-trigger-fire-pastes-a-replacement-that-keeps-line-breaks.md)).
+The Transform output then itself becomes the new [Last Paste](#last-paste),
 which allows trigger words to compose (e.g. running `"summarize"` twice
-further condenses the result).
+further condenses the result, and `"polish"` after `"email"` erases the whole
+multi-line email, each line break being one [Backspace Unit](#backspace-unit)).
 
 ### Backspace Unit
 
@@ -310,15 +323,17 @@ saving and restoring the user's original around the transient write; **both** th
 transient write and the restore are clutter-proof, so the automatic juggling
 never piles entries into Win+V or syncs the dictation off-device. (An explicit
 [Tray Icon](#tray-icon) "Copy last dictation" is a *normal* copy — the user
-deliberately asked for it on the clipboard.) [Trigger Fire](#trigger-fire) never
-touches the clipboard at all (it types via `SendInput`), so this concerns only
-the regular-dictation path. See
+deliberately asked for it on the clipboard.) A [Trigger Fire](#trigger-fire)
+normally never touches the clipboard at all (it types via `SendInput`); the one
+that does, a replacement that keeps line breaks (ADR-0033), uses the same
+clutter-proof write and restore. See
 [ADR-0023](docs/adr/0023-dictation-is-never-lost-clipboard-fallback.md).
 
 ### Clipboard Snapshot
 
-The opaque saved copy of the user's clipboard that the regular-dictation paste
-takes before borrowing the clipboard and writes back afterwards (a
+The opaque saved copy of the user's clipboard that a paste (regular dictation,
+or a [Trigger Fire](#trigger-fire) that keeps line breaks) takes before
+borrowing the clipboard and writes back afterwards (a
 [clutter-proof](#clutter-proof-clipboard-write) restore). It holds every format
 that could be safely captured, as raw bytes in the clipboard's own order —
 images, file copies, HTML, rich text and plain text — and nothing between `save`

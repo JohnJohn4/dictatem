@@ -592,3 +592,135 @@ class TestImportSafety:
             if any(m == f or m.startswith(f + ".") for f in forbidden)
         ]
         assert win32_modules == [], f"paste.pipeline imported Win32 modules: {win32_modules}"
+
+
+class TestKeepLineBreaks:
+    """``keep_line_breaks`` (a Prompt File's ``line_breaks: true``) keeps the
+    Transform output's line breaks; everything else is sanitised as before."""
+
+    def test_line_breaks_survive_as_lf(self) -> None:
+        raw = "Hi Lauren,\r\n\r\nThe report is late.\rSecond line.\u2028Third.\n\nKind regards,"
+        assert normalize_pasted_text(raw, keep_line_breaks=True) == (
+            "Hi Lauren,\n\nThe report is late.\nSecond line.\nThird.\n\nKind regards,"
+        )
+
+    def test_default_still_flattens(self) -> None:
+        assert normalize_pasted_text("Hi,\n\nBody\n\nKind regards,") == (
+            "Hi,  Body  Kind regards, "
+        )
+
+    def test_no_trailing_space_so_the_text_ends_at_the_sign_off(self) -> None:
+        out = normalize_pasted_text(" Hi,\n\nKind regards, \n\n", keep_line_breaks=True)
+        assert out == "Hi,\n\nKind regards,"
+
+    def test_other_controls_still_stripped_and_tab_is_a_space(self) -> None:
+        raw = "a\x1b[31mb\x00\x07\x7f\x9b\tc\x0bd\x0ce\nf"
+        assert normalize_pasted_text(raw, keep_line_breaks=True) == "a[31mb c d e\nf"
+
+    def test_only_lf_survives_of_all_control_characters(self) -> None:
+        import unicodedata
+
+        raw = "".join(chr(cp) for cp in [*range(0x00, 0xA0), 0x2028, 0x2029])
+        out = normalize_pasted_text("x" + raw + "y", keep_line_breaks=True)
+        survivors = {
+            ch for ch in out if unicodedata.category(ch) in ("Cc", "Zl", "Zp")
+        }
+        assert survivors == {"\n"}
+
+    def test_line_edge_spaces_trimmed_and_blank_runs_capped_at_one(self) -> None:
+        raw = "Hi,  \n \n\n\n  Body text. \nKind regards,"
+        assert normalize_pasted_text(raw, keep_line_breaks=True) == (
+            "Hi,\n\nBody text.\nKind regards,"
+        )
+
+    def test_nfc_composition_still_applies(self) -> None:
+        assert normalize_pasted_text("cafe\u0301\nx", keep_line_breaks=True) == "caf\u00e9\nx"
+
+
+class TestTriggerFireWithLineBreaks:
+    """A Trigger Fire whose replacement keeps line breaks is PASTED after the
+    Backspaces (ADR-0033): a typed newline is the Enter key (#199)."""
+
+    def _run(
+        self, text: str, **kwargs: object
+    ) -> tuple[FakeClipboardIO, FakeKeystrokeSender, list[float]]:
+        clip = FakeClipboardIO()
+        clip.text = "user clipboard"
+        ks = FakeKeystrokeSender()
+        fg = FakeForegroundTracker(target_id=42)
+        sleeps: list[float] = []
+        paste(
+            text,
+            clipboard=clip,
+            keystroke=ks,
+            foreground=fg,
+            sleep=sleeps.append,
+            **kwargs,  # type: ignore[arg-type]
+        )
+        return clip, ks, sleeps
+
+    def test_multi_line_replacement_is_backspaced_then_pasted_never_typed(self) -> None:
+        clip, ks, _ = self._run(
+            "Hi,\n\nBody.\n\nKind regards,",
+            replace_chars=300,
+            keep_line_breaks=True,
+            schedule_restore=lambda _d, _cb: None,
+        )
+        assert ks.events == [("backspaces", 300), ("paste", 1)]
+        assert ks.typed_texts == []
+        assert ("set_text", "Hi,\n\nBody.\n\nKind regards,") in clip.calls
+
+    def test_clipboard_is_written_before_any_backspace(self) -> None:
+        # A clipboard failure must leave the Last Paste on screen untouched.
+        clip = FakeClipboardIO(open_failures=99)
+        ks = FakeKeystrokeSender()
+        with pytest.raises(ClipboardContentionError):
+            paste(
+                "a\nb",
+                clipboard=clip,
+                keystroke=ks,
+                foreground=FakeForegroundTracker(),
+                replace_chars=5,
+                keep_line_breaks=True,
+                sleep=lambda _s: None,
+            )
+        assert ks.events == []
+
+    def test_gap_between_backspace_phase_and_paste(self) -> None:
+        from dictatem.paste.keystroke_pacing import PHASE_GAP_S
+
+        _, _, sleeps = self._run(
+            "a\nb",
+            replace_chars=5,
+            keep_line_breaks=True,
+            schedule_restore=lambda _d, _cb: None,
+        )
+        assert PHASE_GAP_S in sleeps
+
+    def test_user_clipboard_restored_by_the_deferred_callback(self) -> None:
+        scheduled: list[tuple[float, Callable[[], None]]] = []
+        clip, _, _ = self._run(
+            "a\nb",
+            replace_chars=5,
+            keep_line_breaks=True,
+            schedule_restore=lambda d, cb: scheduled.append((d, cb)),
+        )
+        assert clip.text == "a\nb"
+        (_delay, callback), = scheduled
+        callback()
+        assert clip.text == "user clipboard"
+
+    def test_single_line_result_is_still_typed_without_the_clipboard(self) -> None:
+        clip, ks, _ = self._run("just one line", replace_chars=5, keep_line_breaks=True)
+        assert ks.events == [("backspaces", 5), ("send_text", "just one line")]
+        assert clip.calls == []
+
+    def test_without_the_flag_newlines_are_flattened_and_typed(self) -> None:
+        clip, ks, _ = self._run("a\n\nb", replace_chars=5)
+        assert ks.events == [("backspaces", 5), ("send_text", "a  b ")]
+        assert clip.calls == []
+
+    def test_a_newline_never_reaches_send_text(self) -> None:
+        for keep in (False, True):
+            _, ks, _ = self._run("a\r\nb\rc\nd\u2028e", replace_chars=3, keep_line_breaks=keep)
+            assert all("\n" not in t and "\r" not in t for t in ks.typed_texts)

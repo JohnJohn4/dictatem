@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import re
 import time
 from contextlib import contextmanager
 from ctypes import wintypes
@@ -52,6 +53,16 @@ _kernel32.GlobalUnlock.restype = wintypes.BOOL
 _kernel32.GlobalSize.argtypes = [wintypes.HGLOBAL]
 _kernel32.GlobalSize.restype = ctypes.c_size_t
 _GMEM_MOVEABLE = 0x0002
+
+# CF_UNICODETEXT's line ending is CR LF. The pipeline's text only ever holds a
+# bare LF (and only when a Prompt File keeps line breaks, ADR-0033), so it is
+# converted here; a target pastes either form as one line break.
+_BARE_LF = re.compile(r"(?<!\r)\n")
+
+
+def to_clipboard_line_endings(text: str) -> str:
+    """*text* with every bare LF as CR LF, the Windows clipboard convention."""
+    return _BARE_LF.sub("\r\n", text)
 
 # Sizing a format makes a delayed-render owner (e.g. Excel) render it, which can
 # be slow. Past this budget the remaining non-text formats go unmeasured, and the
@@ -222,7 +233,9 @@ class Win32ClipboardIO:
     def set_text(self, text: str) -> None:
         with _contention_as_oserror():
             win32clipboard.EmptyClipboard()
-            win32clipboard.SetClipboardData(win32clipboard.CF_UNICODETEXT, text)
+            win32clipboard.SetClipboardData(
+                win32clipboard.CF_UNICODETEXT, to_clipboard_line_endings(text)
+            )
         # Clutter-proof the transient dictation write: Ctrl+V still pastes it,
         # but it never lands in Win+V history or syncs to the cloud clipboard
         # (ADR-0023 / #138). The caller already holds the clipboard open.

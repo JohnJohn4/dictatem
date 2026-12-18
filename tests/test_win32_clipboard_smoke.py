@@ -153,6 +153,23 @@ class TestClutterProofSetText:
         assert all(present.values()), f"missing exclusion markers: {present}"
 
 
+class TestSetTextLineEndings:
+    def test_kept_line_breaks_reach_the_clipboard_as_crlf(
+        self, preserve_clipboard: None
+    ) -> None:
+        clip = Win32ClipboardIO()
+
+        def write() -> None:
+            clip.open()
+            try:
+                clip.set_text("Hi Lauren,\n\nKind regards,")
+            finally:
+                clip.close()
+
+        _retry_clipboard_op(write)
+        assert _read_text() == "Hi Lauren,\r\n\r\nKind regards,"
+
+
 class TestClutterProofRestore:
     def test_restore_round_trips_and_marks(self, preserve_clipboard: None) -> None:
         clip = Win32ClipboardIO()

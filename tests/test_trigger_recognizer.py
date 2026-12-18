@@ -506,3 +506,18 @@ class TestShadowedBuiltinAliases:
     def test_result_is_deduped_and_sorted(self) -> None:
         out = shadowed_builtin_aliases(["paste", "paste", "PASTE"])
         assert out == sorted(set(out))
+
+
+class TestLineBreakAliases:
+    def test_fired_target_says_whether_its_output_keeps_line_breaks(self) -> None:
+        recognizer = TriggerWordRecognizer(
+            {"email": "EMAIL PROMPT", "polish": "POLISH PROMPT"},
+            line_break_aliases=["E-mail.", "email"],
+        )
+        email = recognizer.decide(Utterance("Email.", 0.5), transforms_armed=True)
+        polish = recognizer.decide(Utterance("polish", 0.5), transforms_armed=True)
+        assert email == Fire(
+            TransformTarget(alias="email", prompt="EMAIL PROMPT", keep_line_breaks=True)
+        )
+        assert polish == Fire(TransformTarget(alias="polish", prompt="POLISH PROMPT"))
+        assert polish.target.keep_line_breaks is False  # type: ignore[union-attr]

@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 import unicodedata
 from typing import TYPE_CHECKING
 
 from dictatem.exceptions import ClipboardContentionError, ModifiersHeldError
 from dictatem.interfaces import InjectionDiagnostics
+from dictatem.paste.keystroke_pacing import PHASE_GAP_S
 from dictatem.paste.modifier_wait import (
     MODIFIER_WAIT_CAP_S,
     wait_for_modifiers_released,
@@ -62,8 +64,28 @@ def _build_control_table() -> dict[int, str | None]:
 
 _CONTROL_TABLE = _build_control_table()
 
+# The controls that are a line break proper. With ``keep_line_breaks`` each
+# becomes one LF; tab, VT and FF stay a space and every other control is still
+# dropped, exactly as in the flattening table above.
+_LINE_BREAK_CONTROLS = "\n\r\x85\u2028\u2029"
+_LINE_BREAK_TABLE: dict[int, str | None] = {
+    **_CONTROL_TABLE,
+    **{ord(ch): "\n" for ch in _LINE_BREAK_CONTROLS},
+}
+# At most one blank line between paragraphs, whatever the model emitted.
+_EXTRA_BLANK_LINES = re.compile(r"\n{3,}")
 
-def normalize_pasted_text(text: str) -> str:
+
+def _normalize_keeping_line_breaks(text: str) -> str:
+    text = text.replace("\r\n", "\n").translate(_LINE_BREAK_TABLE)
+    text = unicodedata.normalize("NFC", text)
+    text = "\n".join(line.strip() for line in text.split("\n"))
+    # No trailing space: the text ends where its last line ends (for the email
+    # Transform, right after "Kind regards,").
+    return _EXTRA_BLANK_LINES.sub("\n\n", text).strip()
+
+
+def normalize_pasted_text(text: str, *, keep_line_breaks: bool = False) -> str:
     """Return *text* as it will actually be placed on the clipboard.
 
     Public because the daemon snapshots the post-normalisation form into
@@ -78,7 +100,16 @@ def normalize_pasted_text(text: str) -> str:
     from its base by a removed control still composes): decomposed accents
     land as the single characters apps expect, and the Last Paste's Backspace
     Unit count matches what is on screen (#242).
+
+    With *keep_line_breaks* (a Prompt File's ``line_breaks: true``, ADR-0033)
+    line breaks survive instead: ``\\r\\n``, ``\\r``, ``\\n``, NEL and
+    U+2028/U+2029 each become one ``\\n`` — the only control character in the
+    result. Spaces at line edges are trimmed, runs of blank lines collapse to
+    one, and no trailing space is added, so the text ends at its last visible
+    character. Such text must be PASTED, never typed: :func:`paste` does that.
     """
+    if keep_line_breaks:
+        return _normalize_keeping_line_breaks(text)
     text = text.replace("\r\n", " ").translate(_CONTROL_TABLE)
     text = unicodedata.normalize("NFC", text)
     # faster-whisper prefixes transcribed segments with a space; strip both
@@ -153,6 +184,7 @@ def paste(
     keystroke: KeystrokeSender,
     foreground: ForegroundTracker,
     replace_chars: int = 0,
+    keep_line_breaks: bool = False,
     target_id: int | None = None,
     schedule_restore: RestoreScheduler | None = None,
     sleep: Callable[[float], None] = time.sleep,
@@ -167,6 +199,14 @@ def paste(
     clipboard entirely. Typing avoids the race between the daemon's
     clipboard-restore and the target window's paste handler (see #23) and
     leaves the user's clipboard untouched as a bonus.
+
+    *keep_line_breaks* keeps the text's line breaks (see
+    :func:`normalize_pasted_text`). A Trigger Fire replacement that then
+    contains a line break is not typed, because a typed newline is the Enter
+    key and would send a chat message or run a shell command (#199). It is
+    pasted instead: clipboard written first, then the Backspaces, a
+    ``PHASE_GAP_S`` pause, and Ctrl+V (ADR-0033). The deferred restore is what
+    keeps that clear of the #23 race.
 
     *target_id*, when given, is the foreground identity to restore focus to —
     the single source of truth for *where* this paste lands. The daemon passes
@@ -191,7 +231,9 @@ def paste(
     recovery. *clock* and *sleep* drive that wait (injected for tests); it
     blocks the calling thread, which is why the cap is short.
     """
-    normalized = normalize_pasted_text(text)
+    normalized = normalize_pasted_text(text, keep_line_breaks=keep_line_breaks)
+    # The typed path must never see a line break: typed, it is the Enter key.
+    type_replacement = replace_chars > 0 and "\n" not in normalized
     if target_id is None:
         target_id = foreground.capture()
     logger.info(
@@ -203,7 +245,7 @@ def paste(
 
     _wait_for_modifier_release(keystroke, clock=clock, sleep=sleep)
 
-    if replace_chars > 0:
+    if type_replacement:
         # Typed-replacement path: no clipboard, no settle, no race.
         foreground.restore(target_id)
         keystroke.send_backspaces(replace_chars)
@@ -212,15 +254,24 @@ def paste(
         logger.info("Paste: typed-replacement complete")
         return
 
-    # Regular dictation path: clipboard + Ctrl+V.
+    # Clipboard + Ctrl+V: regular dictation, or a Trigger Fire replacement that
+    # keeps line breaks. The clipboard is written BEFORE any Backspace, so a
+    # clipboard failure leaves the Last Paste on screen untouched.
     saved = clipboard.save()
     _open_with_retry(clipboard, sleep)
     clipboard.set_text(normalized)
     clipboard.close()
     logger.info("Paste: clipboard set, restoring foreground and sending Ctrl+V")
     foreground.restore(target_id)
+    if replace_chars > 0:
+        keystroke.send_backspaces(replace_chars)
+        # Same gap the typed path leaves, so the target has finished deleting
+        # before Ctrl+V arrives (#275).
+        sleep(PHASE_GAP_S)
     keystroke.send_paste()
-    _report_injection(keystroke, target_id, "paste")
+    _report_injection(
+        keystroke, target_id, "trigger-fire-paste" if replace_chars > 0 else "paste"
+    )
 
     def _restore() -> None:
         # restore() can race the target window's Ctrl+V handler — both call

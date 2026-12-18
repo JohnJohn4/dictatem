@@ -158,10 +158,16 @@ flowchart LR
     W --> R["Local LLM rewrites<br/>the paste in place"]
 ```
 
-Two triggers ship by default — **`polish`** (clean up filler and false starts)
-and **`summarize`** (condense to notes). This feature is **off until you set up
+Three triggers ship by default — **`polish`** (clean up filler and false starts),
+**`summarize`** (condense to notes), and **`email`** (lay it out as an email:
+greeting, tidy paragraphs, sign-off). This feature is **off until you set up
 [Ollama](#trigger-words-setup-ollama)** yourself. Add your own triggers by
 dropping a markdown prompt file into `~/.dictatem/prompts/`.
+
+A rewrite normally comes back as one paragraph. `email` keeps its line breaks,
+so the greeting, paragraphs and "Kind regards," land on their own lines. To get
+that in a prompt file of your own, add `line_breaks: true` under its
+`aliases:` line.
 
 Trigger words tolerate small mishearings when said on their own: a quick
 "paste" heard as "haste", or "polish" heard as "palish", still fires. Anything
@@ -669,4 +675,4 @@ active), see the dependency-probe and end-to-end test in
 
 ## License
 
-MIT
+[MIT](LICENSE) © Matavex Pty Ltd

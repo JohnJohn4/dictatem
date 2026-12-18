@@ -15,6 +15,7 @@ from dictatem.transform.collisions import (
 )
 
 DEFAULT_PROMPT_FILES = {
+    "email.md": ["email", "e-mail"],
     "polish.md": ["polish", "cleanup"],
     "summarize.md": ["summarize", "summarise"],
 }
