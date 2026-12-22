@@ -4,10 +4,8 @@ from __future__ import annotations
 
 import logging
 
-import numpy as np
 import pytest
 
-from dictatem.transcribe.first_pass_audio import keep_speech
 from dictatem.transcribe.mlx_models import (
     UnknownMlxModelError,
     mlx_command_bias,
@@ -71,18 +69,6 @@ class TestNormaliseMlxComputeType:
         with caplog.at_level(logging.WARNING):
             normalise_mlx_compute_type("float32")
         assert caplog.records == []
-
-
-class TestKeepSpeech:
-    def test_concatenates_the_speech_spans_in_order(self) -> None:
-        audio = np.arange(10, dtype=np.float32)
-        kept = keep_speech(audio, [{"start": 1, "end": 3}, {"start": 6, "end": 8}])
-        assert kept.tolist() == [1.0, 2.0, 6.0, 7.0]
-        assert kept.dtype == np.float32
-
-    def test_no_speech_spans_yields_empty_audio(self) -> None:
-        kept = keep_speech(np.ones(10, dtype=np.float32), [])
-        assert kept.size == 0
 
 
 def _seg(start: float, end: float, avg_logprob: float, no_speech_prob: float) -> dict:

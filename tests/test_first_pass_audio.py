@@ -11,12 +11,17 @@ import logging
 import sys
 import types
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pytest
 
+from dictatem.transcribe.first_pass_audio import keep_speech
 from dictatem.types import Transcript
+from tests.fakes import install_fake_vad
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 SR = 16_000
 SPEECH_LEVEL = 0.3
@@ -26,7 +31,8 @@ SPEECH_LEVEL = 0.3
 class _Rig:
     """One backend around fakes: *segments* is what the engine will answer."""
 
-    backend: Any
+    build: Callable[..., Any] | None = None
+    backend: Any = None
     segments: list[dict[str, Any]] = field(default_factory=list)
     heard: list[np.ndarray] = field(default_factory=list)
     kwargs: list[dict[str, Any]] = field(default_factory=list)
@@ -43,9 +49,9 @@ def _segment(text: str, start: float, end: float, seek: int) -> dict[str, Any]:
 
 @pytest.fixture(params=["faster-whisper", "mlx"])
 def rig(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> _Rig:
-    rig = _Rig(backend=None, segments=[_segment(" Hello.", 0.0, 1.0, 0)])
+    rig = _Rig(segments=[_segment(" Hello.", 0.0, 1.0, 0)])
 
-    def get_speech_timestamps(samples: np.ndarray, options: Any = None) -> list[dict[str, int]]:
+    def get_speech_timestamps(samples: np.ndarray, options: Any) -> list[dict[str, int]]:
         if rig.vad_error is not None:
             raise rig.vad_error
         if options is not None and rig.tail_vad_error is not None:
@@ -53,7 +59,9 @@ def rig(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> _Rig
         loud = np.flatnonzero(np.abs(samples) >= 0.05)
         if not loud.size:
             return []
-        end = int(loud[-1]) + 1 if options is not None else samples.size
+        end = int(loud[-1]) + 1
+        if options is None and samples.size - end < 2 * SR:
+            end = samples.size
         return [{"start": int(loud[0]), "end": end}]
 
     def mlx_transcribe(samples: np.ndarray, **kwargs: Any) -> dict[str, Any]:
@@ -68,15 +76,9 @@ def rig(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> _Rig
             info = types.SimpleNamespace(duration_after_vad=samples.size / SR)
             return iter([types.SimpleNamespace(**s) for s in rig.segments]), info
 
-    vad = types.ModuleType("faster_whisper.vad")
-    vad.get_speech_timestamps = get_speech_timestamps  # type: ignore[attr-defined]
-    vad.VadOptions = types.SimpleNamespace  # type: ignore[attr-defined]
-    faster_whisper = types.ModuleType("faster_whisper")
-    faster_whisper.vad = vad  # type: ignore[attr-defined]
+    install_fake_vad(monkeypatch, get_speech_timestamps)
     mlx_whisper = types.ModuleType("mlx_whisper")
     mlx_whisper.transcribe = mlx_transcribe  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "faster_whisper", faster_whisper)
-    monkeypatch.setitem(sys.modules, "faster_whisper.vad", vad)
     monkeypatch.setitem(sys.modules, "mlx_whisper", mlx_whisper)
 
     def build(**kwargs: Any) -> Any:
@@ -93,8 +95,8 @@ def rig(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> _Rig
             backend._model = _Model()
         return backend
 
+    rig.build = build
     rig.backend = build()
-    rig.build = build  # type: ignore[attr-defined]
     return rig
 
 
@@ -116,7 +118,7 @@ def test_the_pause_before_the_hotkey_never_reaches_the_engine(
     assert 3.2 <= rig.heard[0].size / SR <= 3.5
     assert isinstance(result, Transcript)
     assert result.speech_duration_s == pytest.approx(rig.heard[0].size / SR)
-    assert "1.20 s" in caplog.text  # how much was cut
+    assert "1.00 s" in caplog.text  # how much was cut
     assert "Hello" not in caplog.text
 
 
@@ -147,6 +149,25 @@ def test_a_spoken_sign_off_in_the_last_window_is_kept(rig: _Rig) -> None:
     assert result.text == " The final draft. Thank you."
 
 
+def test_a_quiet_ending_after_a_long_pause_reaches_the_engine(rig: _Rig) -> None:
+    quiet = np.full(SR // 2, 0.003, dtype=np.float32)  # too quiet for the plain VAD
+    audio = np.concatenate([_clip(3.0, 3.0), quiet, np.zeros(SR, dtype=np.float32)])
+
+    rig.backend.transcribe(audio)
+
+    assert np.count_nonzero(rig.heard[0] == quiet[0]) == quiet.size
+
+
+def test_a_blank_last_segment_does_not_hide_an_invented_sign_off(rig: _Rig) -> None:
+    rig.segments = [
+        _segment(" The final draft.", 0.0, 29.9, 0),
+        _segment(" Thank you.", 30.0, 30.04, 3000),
+        _segment("", 30.04, 30.04, 3004),
+    ]
+
+    assert rig.backend.transcribe(_clip(29.9, 1.0)).text == " The final draft."
+
+
 def test_vad_filter_off_sends_everything_and_keeps_everything(rig: _Rig) -> None:
     rig.segments = [
         _segment(" The final draft.", 0.0, 29.9, 0),
@@ -154,7 +175,7 @@ def test_vad_filter_off_sends_everything_and_keeps_everything(rig: _Rig) -> None
     ]
     audio = _clip(29.9, 1.0)
 
-    result = rig.build(vad_filter=False).transcribe(audio)  # type: ignore[attr-defined]
+    result = rig.build(vad_filter=False).transcribe(audio)
 
     assert rig.heard[0].size == audio.size
     assert result.text == " The final draft. Thank you."
@@ -193,3 +214,15 @@ def test_the_confirm_pass_hears_the_whole_recording(rig: _Rig) -> None:
     rig.backend.transcribe_command(audio, ["paste"])
 
     assert rig.heard[0].size == audio.size
+
+
+class TestKeepSpeech:
+    def test_concatenates_the_speech_spans_in_order(self) -> None:
+        audio = np.arange(10, dtype=np.float32)
+        kept = keep_speech(audio, [{"start": 1, "end": 3}, {"start": 6, "end": 8}])
+        assert kept.tolist() == [1.0, 2.0, 6.0, 7.0]
+        assert kept.dtype == np.float32
+
+    def test_no_speech_spans_yields_empty_audio(self) -> None:
+        kept = keep_speech(np.ones(10, dtype=np.float32), [])
+        assert kept.size == 0

@@ -15,6 +15,7 @@ from tests.fakes.fake_overlay import FakeOverlayRenderer
 from tests.fakes.fake_transcriber import FakeTranscriberBackend
 from tests.fakes.fake_transform import FakeTransformBackend
 from tests.fakes.fake_tray import FakeTrayRenderer
+from tests.fakes.fake_vad import install_fake_vad
 
 __all__ = [
     "FakeAudioCapture",
@@ -29,4 +30,5 @@ __all__ = [
     "FakeTranscriberBackend",
     "FakeTransformBackend",
     "FakeTrayRenderer",
+    "install_fake_vad",
 ]

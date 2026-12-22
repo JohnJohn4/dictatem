@@ -104,6 +104,12 @@ def test_a_sign_off_from_a_window_without_speech_is_invented() -> None:
     assert invented_tail_length(segments, SPOKEN_TO_29_9) == 1
 
 
+def test_a_stock_phrase_with_an_apostrophe_is_recognised() -> None:
+    segments = [(" The final draft.", 0), (" We'll be right back.", 3000)]
+
+    assert invented_tail_length(segments, SPOKEN_TO_29_9) == 1
+
+
 def test_a_sign_off_split_over_two_segments_is_dropped_whole() -> None:
     segments = [(" The final draft.", 0), (" Thank", 3000), (" you.", 3000)]
 
@@ -130,6 +136,18 @@ def test_anything_but_a_stock_phrase_is_kept(text: str) -> None:
     assert invented_tail_length([(" Draft.", 0), (text, 3000)], SPOKEN_TO_29_9) == 0
 
 
+def test_a_word_that_finishes_the_sentence_before_it_is_kept() -> None:
+    segments = [(" I will call", 0), (" you.", 3000)]
+
+    assert invented_tail_length(segments, SPOKEN_TO_29_9) == 0
+
+
+def test_sign_offs_from_two_empty_windows_are_both_dropped() -> None:
+    segments = [(" Draft.", 0), (" Thank you.", 3000), (" Thank you.", 3004)]
+
+    assert invented_tail_length(segments, SPOKEN_TO_29_9) == 2
+
+
 def test_the_only_window_is_never_dropped() -> None:
     silent = TailSpeech(spans=(), examined_from=0)
 
@@ -140,6 +158,12 @@ def test_a_window_reaching_back_before_the_examined_audio_is_kept() -> None:
     tail = TailSpeech(spans=(), examined_from=_seconds(40))
 
     assert invented_tail_length([(" Draft.", 0), (" Thank you.", 3000)], tail) == 0
+
+
+def test_a_blank_segment_alone_drops_nothing() -> None:
+    segments = [(" Draft.", 0), ("", 3000)]
+
+    assert invented_tail_length(segments, SPOKEN_TO_29_9) == 0
 
 
 def test_no_segments_is_nothing_to_drop() -> None:

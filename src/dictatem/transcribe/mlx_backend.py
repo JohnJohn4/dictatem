@@ -25,11 +25,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 import numpy as np
 
 from dictatem.transcribe.decoder_options import first_pass_decoder_kwargs
-from dictatem.transcribe.first_pass_audio import (
-    FirstPassAudio,
-    speech_only,
-    without_trailing_non_speech,
-)
+from dictatem.transcribe.first_pass_audio import prepare_first_pass
 from dictatem.transcribe.language import LanguageSelector
 from dictatem.transcribe.mlx_models import (
     mlx_command_bias,
@@ -38,6 +34,7 @@ from dictatem.transcribe.mlx_models import (
     normalise_mlx_compute_type,
     transcript_from_mlx_result,
 )
+from dictatem.transcribe.trailing_speech import DecodedSegment
 from dictatem.types import SAMPLE_RATE, EmptyResult, Transcript
 
 if TYPE_CHECKING:
@@ -233,19 +230,13 @@ class MlxBackend:
         samples = np.asarray(audio, dtype=np.float32)
         selector = self._languages
         detects = selector.policy.detects and not confirm_pass
-        speech: np.ndarray | None = None
-        if vad_filter or detects:
-            # mlx-whisper has no VAD: pre-trim with the Silero VAD bundled in
-            # faster-whisper, the same step as the CPU path. Language detection
-            # measures (and listens to) the same speech.
-            speech = speech_only(samples)
-        prepared = FirstPassAudio(samples)
-        if vad_filter and speech is not None:
-            if speech.size == 0:
-                # Silence: an empty Transcript (no segments, so unknown
-                # confidence; no speech).
-                return Transcript("", confidence=None, speech_duration_s=0.0)
-            prepared = without_trailing_non_speech(speech)
+        # mlx-whisper has no VAD: the audio is prepared by the Silero VAD bundled
+        # in faster-whisper, the same step as the CPU path. Language detection
+        # measures (and listens to) the same speech.
+        prepared = prepare_first_pass(samples, vad_filter=vad_filter, measure_speech=detects)
+        if prepared.samples.size == 0:
+            return Transcript("", confidence=None, speech_duration_s=0.0)
+        speech = prepared.speech
 
         if confirm_pass:
             # The confirm pass re-transcribes the previous pass's audio: reuse
@@ -277,8 +268,11 @@ class MlxBackend:
         }
         result = mlx_whisper.transcribe(prepared.samples, **kwargs)
         segments = result.get("segments") or []
-        kept = prepared.spoken_segments(
-            [(str(seg.get("text", "")), int(seg.get("seek", 0))) for seg in segments]
+        kept = prepared.count_spoken(
+            [
+                DecodedSegment(str(seg.get("text", "")), int(seg.get("seek", 0)))
+                for seg in segments
+            ]
         )
         if kept < len(segments):
             segments = segments[:kept]

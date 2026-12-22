@@ -11,12 +11,9 @@ import numpy as np
 
 from dictatem.exceptions import GPUOutOfMemoryError
 from dictatem.transcribe.decoder_options import first_pass_decoder_kwargs
-from dictatem.transcribe.first_pass_audio import (
-    FirstPassAudio,
-    speech_only,
-    without_trailing_non_speech,
-)
+from dictatem.transcribe.first_pass_audio import FirstPassAudio, prepare_first_pass
 from dictatem.transcribe.language import LanguageSelector
+from dictatem.transcribe.trailing_speech import DecodedSegment
 from dictatem.types import EmptyResult, SegmentConfidence, Transcript
 
 if TYPE_CHECKING:
@@ -239,19 +236,18 @@ class FasterWhisperBackend:
         if self._model is None:
             return EmptyResult()
         samples = np.asarray(audio, dtype=np.float32)
-        detects = self._languages.policy.detects
-        speech = speech_only(samples) if self._vad_filter or detects else None
-        prepared = FirstPassAudio(samples)
-        if self._vad_filter and speech is not None:
-            if speech.size == 0:
-                return Transcript("", confidence=None, speech_duration_s=0.0)
-            prepared = without_trailing_non_speech(speech)
+        prepared = prepare_first_pass(
+            samples,
+            vad_filter=self._vad_filter,
+            measure_speech=self._languages.policy.detects,
+        )
+        if prepared.samples.size == 0:
+            return Transcript("", confidence=None, speech_duration_s=0.0)
         return self._run(
-            prepared.samples,
-            language=self._choose_language(samples, speech),
+            prepared,
+            language=self._choose_language(samples, prepared.speech),
             hint=self._recognition_hint,
             decoder=first_pass_decoder_kwargs(),
-            spoken_segments=prepared.spoken_segments,
         )
 
     def transcribe_command(
@@ -271,7 +267,7 @@ class FasterWhisperBackend:
         hint = select_command_bias(trigger_words, supports_hotwords=self._supports_hotwords)
         language = self._languages.confirm_pass_language()
         # No loop guard here: ADR-0028's confirm pass is unchanged (#334).
-        return self._run(audio, language=language, hint=hint, decoder={})
+        return self._run(FirstPassAudio(audio), language=language, hint=hint, decoder={})
 
     def _choose_language(self, samples: np.ndarray, speech: np.ndarray | None) -> str:
         """Gather the selector's inputs and return its choice (#273).
@@ -306,20 +302,19 @@ class FasterWhisperBackend:
 
     def _run(
         self,
-        audio: AudioChunk,
+        prepared: FirstPassAudio,
         *,
         language: str,
         hint: dict[str, str],
         decoder: dict[str, Any],
-        spoken_segments: Callable[[list[tuple[str, int]]], int] | None = None,
     ) -> TranscriptionResult:
-        """Decode *audio* as given: any VAD has already run (or is off)."""
+        """Decode *prepared* as given: any VAD has already run (or is off)."""
         if self._model is None:
             return EmptyResult()
 
         try:
             segments, info = self._model.transcribe(  # type: ignore[union-attr]
-                audio,
+                prepared.samples,
                 language=language,
                 vad_filter=False,
                 **decoder,
@@ -332,9 +327,8 @@ class FasterWhisperBackend:
             if "out of memory" in str(exc).lower():
                 raise GPUOutOfMemoryError(str(exc)) from exc
             raise
-        if spoken_segments is not None:
-            decoded = decoded[: spoken_segments([(seg.text, seg.seek) for seg in decoded])]
-        return transcript_from_segments(decoded, info)
+        spoken = prepared.count_spoken([DecodedSegment(s.text, s.seek) for s in decoded])
+        return transcript_from_segments(decoded[:spoken], info)
 
     def empty_cache(self) -> None:
         try:
