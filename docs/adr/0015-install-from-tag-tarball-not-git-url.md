@@ -61,3 +61,25 @@ one-liner URL together).
 - Trust story unchanged: HTTPS defeats MITM, GitHub is the host, and a pinned,
   readable tag URL lets a reviewer audit the exact release and guarantees it
   cannot change under the user.
+
+## Amendment (2026-12-22): the tarball is served as a release asset
+
+The installers now fetch
+`https://github.com/JohnJohn4/dictatem/releases/download/<tag>/dictatem-<version>.tar.gz`.
+The file is GitHub's own tag archive, downloaded and re-attached to the release
+unchanged, so what gets built and installed is the same.
+
+**Why:** GitHub publishes a `download_count` for release assets but not for tag
+archives, so we could not tell whether anyone had installed Dictatem. This gives
+a total without adding telemetry: the app sends nothing new, and we see no
+identities. The README's Privacy section discloses it.
+
+- The count is **downloads, not people**: upgrades, reinstalls and our own QA are
+  included, and a uv cache hit is not counted.
+- Releasing gains one step, which this ADR originally avoided. A release without
+  the asset breaks every install at that tag, so it is attached in the same
+  `gh release create` call (see "Releasing" in `docs/development.md`).
+- `DICTATEM_REF` installs (branches, SHAs) still use the archive URL and are not
+  counted.
+- An asset can be replaced by a maintainer, whereas an archive follows its tag.
+  Never replace one after publishing; cut a new release instead.
