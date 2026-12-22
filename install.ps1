@@ -347,7 +347,10 @@ function Repair-DictatemToolEnv {
 # so no git and no compiler are needed. Pinned to the v0.8.6 release for an
 # auditable, reproducible install; when cutting a new release, bump this tag AND
 # the README one-liner URL.
-$source = 'https://github.com/JohnJohn4/dictatem/archive/refs/tags/v0.8.6.tar.gz'
+# The tarball is GitHub's own tag archive re-attached as a release asset, because
+# GitHub counts downloads of assets but not of archives (ADR-0015 amendment). The
+# asset MUST be on the release or every install 404s: docs/development.md, "Releasing".
+$source = 'https://github.com/JohnJohn4/dictatem/releases/download/v0.8.6/dictatem-0.8.6.tar.gz'
 
 # A single PEP 508 direct-reference requirement: the extras and the source URL
 # must travel together on one argument. Splitting the URL into `--from` and the

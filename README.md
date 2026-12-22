@@ -273,7 +273,9 @@ the network:
   in the tray; it asks `api.github.com` for the latest release number and sends
   nothing else. There is no automatic/background check.
 - **Install & upgrade** — the install one-liner fetches `uv`/CPython, Dictatem,
-  and its dependencies from `astral.sh`, PyPI, and `github.com`.
+  and its dependencies from `astral.sh`, PyPI, and `github.com`. GitHub shows us
+  how many times each release has been downloaded. It's a total only: we can't
+  see who downloaded it.
 - **Trigger Words** — firing a [Trigger Word](#trigger-words) sends the text
   being rewritten to `[transform].base_url`, which is your **local** Ollama
   (`http://localhost:11434`) by default. Keep it local: if you point `base_url`

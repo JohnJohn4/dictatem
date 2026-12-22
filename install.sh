@@ -55,7 +55,10 @@ if [ -n "${DICTATEM_REF:-}" ]; then
     source_url="https://github.com/JohnJohn4/dictatem/archive/${DICTATEM_REF}.tar.gz"
     uv_flags="--force --refresh-package dictatem"
 else
-    source_url="https://github.com/JohnJohn4/dictatem/archive/refs/tags/${DICTATEM_TAG}.tar.gz"
+    # GitHub's own tag archive re-attached as a release asset: GitHub counts
+    # downloads of assets but not of archives (ADR-0015 amendment). It MUST be on
+    # the release or every install 404s: docs/development.md, "Releasing".
+    source_url="https://github.com/JohnJohn4/dictatem/releases/download/${DICTATEM_TAG}/dictatem-${DICTATEM_TAG#v}.tar.gz"
     uv_flags=""
 fi
 

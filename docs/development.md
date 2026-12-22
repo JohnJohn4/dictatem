@@ -127,3 +127,30 @@ PySide6 and the `dev` group for Pillow):
 ```powershell
 uv run python scripts/gen_pill_images.py
 ```
+
+## Releasing
+
+After the `chore(release): vX.Y.Z` PR is merged and the annotated tag is pushed,
+publish the release **with its tarball attached**. Both installers download that
+file, so a release without it breaks every install and update. Run in Git Bash:
+
+```sh
+V=X.Y.Z
+curl -fL "https://github.com/JohnJohn4/dictatem/archive/refs/tags/v$V.tar.gz" -o "/tmp/dictatem-$V.tar.gz"
+gh release create "v$V" "/tmp/dictatem-$V.tar.gz" --verify-tag \
+  --title "v$V" --notes-file "docs/agents/handoffs/release-notes-v$V.md"
+curl -fsSIL -o /dev/null "https://github.com/JohnJohn4/dictatem/releases/download/v$V/dictatem-$V.tar.gz" && echo OK
+```
+
+Use GitHub's archive as shown, not a local `git archive`, which can rewrite line
+endings on Windows. Passing the file to `gh release create` uploads it before the
+release goes public, so **Check for updates…** never offers a version that can't
+be installed yet.
+
+To see downloads per release (a total including upgrades and our own testing;
+see [ADR-0015](adr/0015-install-from-tag-tarball-not-git-url.md)):
+
+```sh
+gh api repos/JohnJohn4/dictatem/releases --paginate \
+  --jq '.[] | "\(.tag_name) \([.assets[].download_count] | add // 0)"'
+```
