@@ -39,7 +39,9 @@ class _FakeEngine:
         self.calls.append((samples, kwargs))
         return _RESULT
 
-    def get_speech_timestamps(self, samples: np.ndarray) -> list[dict[str, int]]:
+    def get_speech_timestamps(
+        self, samples: np.ndarray, options: Any = None
+    ) -> list[dict[str, int]]:
         self.vad_calls += 1
         return self._speech
 
@@ -50,6 +52,7 @@ def engine(monkeypatch: pytest.MonkeyPatch) -> _FakeEngine:
     mlx_whisper = types.ModuleType("mlx_whisper")
     mlx_whisper.transcribe = fake.transcribe  # type: ignore[attr-defined]
     vad = types.ModuleType("faster_whisper.vad")
+    vad.VadOptions = types.SimpleNamespace  # type: ignore[attr-defined]
     vad.get_speech_timestamps = fake.get_speech_timestamps  # type: ignore[attr-defined]
     faster_whisper = types.ModuleType("faster_whisper")
     faster_whisper.vad = vad  # type: ignore[attr-defined]

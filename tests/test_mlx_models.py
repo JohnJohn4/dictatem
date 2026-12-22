@@ -7,9 +7,9 @@ import logging
 import numpy as np
 import pytest
 
+from dictatem.transcribe.first_pass_audio import keep_speech
 from dictatem.transcribe.mlx_models import (
     UnknownMlxModelError,
-    keep_speech,
     mlx_command_bias,
     mlx_repo_for,
     normalise_mlx_compute_type,

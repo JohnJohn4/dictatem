@@ -90,3 +90,28 @@ model's omission, not the user's style, and every user who finishes a sentence
 wants it); a Replacement rule (impossible: Replacements match words, not "ends
 with no punctuation"). A future contributor should not read this as precedent
 for default-on *word* changes; that line stays where the decision above drew it.
+
+## Amendment (2026-12-22): an invented sign-off is removed (#334)
+
+Whisper decodes in windows of up to 30 s. When a recording runs just past a
+window's edge, the last window holds only the silence or breath after the final
+word, and Whisper fills it with a stock phrase such as "Thank you.". Two
+always-on guards act on regular dictation, on both engines, unless
+`[model].vad_filter = false`:
+
+1. **Audio.** The recording is cut 0.3 s after the last speech before Whisper
+   hears it.
+2. **Text.** A closing stock phrase is dropped only when the window it was
+   decoded from holds under 0.2 s of speech, and it isn't the only window.
+
+This does not reverse the decision above: it removes words the *model* added,
+judged by the audio, never by the words alone. A spoken "Thank you." has speech
+in its window and stays. When in doubt, the text stays: losing real speech is
+worse than an occasional invented ending. So the last speech is looked for
+twice, the second time with the remaining audio amplified, because the VAD alone
+misses quiet last words.
+
+**Considered:** dropping "Thank you." by its text (rejected: people say it);
+Whisper's own confidence (rejected: on such windows it measured
+`no_speech_prob` 0.0 and word probability 1.0); trimming alone (rejected: the
+0.3 s margin can itself cross a window's edge).

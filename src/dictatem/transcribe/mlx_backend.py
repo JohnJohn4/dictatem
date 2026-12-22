@@ -25,16 +25,20 @@ from typing import TYPE_CHECKING, Any, TypeVar
 import numpy as np
 
 from dictatem.transcribe.decoder_options import first_pass_decoder_kwargs
+from dictatem.transcribe.first_pass_audio import (
+    FirstPassAudio,
+    speech_only,
+    without_trailing_non_speech,
+)
 from dictatem.transcribe.language import LanguageSelector
 from dictatem.transcribe.mlx_models import (
-    keep_speech,
     mlx_command_bias,
     mlx_recognition_hint,
     mlx_repo_for,
     normalise_mlx_compute_type,
     transcript_from_mlx_result,
 )
-from dictatem.types import EmptyResult, Transcript
+from dictatem.types import SAMPLE_RATE, EmptyResult, Transcript
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -232,29 +236,28 @@ class MlxBackend:
         speech: np.ndarray | None = None
         if vad_filter or detects:
             # mlx-whisper has no VAD: pre-trim with the Silero VAD bundled in
-            # faster-whisper (always installed as the fallback engine), the
-            # same silence-hallucination guard as the CPU path. Language
-            # detection measures (and listens to) the same speech.
-            from faster_whisper.vad import get_speech_timestamps
-
-            speech = keep_speech(samples, get_speech_timestamps(samples))
+            # faster-whisper, the same step as the CPU path. Language detection
+            # measures (and listens to) the same speech.
+            speech = speech_only(samples)
+        prepared = FirstPassAudio(samples)
         if vad_filter and speech is not None:
-            samples = speech
-            if samples.size == 0:
-                # Same as faster-whisper's vad_filter on silence: an empty
-                # Transcript (no segments, so unknown confidence; no speech).
+            if speech.size == 0:
+                # Silence: an empty Transcript (no segments, so unknown
+                # confidence; no speech).
                 return Transcript("", confidence=None, speech_duration_s=0.0)
+            prepared = without_trailing_non_speech(speech)
 
         if confirm_pass:
             # The confirm pass re-transcribes the previous pass's audio: reuse
             # that pass's language (#273).
             language = selector.confirm_pass_language()
-        elif not detects or speech is None:
+        elif not detects:
             language = selector.choose(None, None).language
         else:
-            duration = speech.size / 16_000
+            # No speech measure (the VAD failed): detect on the whole clip.
+            duration = None if speech is None else speech.size / SAMPLE_RATE
             probabilities = (
-                self._detect_probabilities(speech)
+                self._detect_probabilities(samples if speech is None else speech)
                 if selector.needs_detection(duration)
                 else None
             )
@@ -272,5 +275,12 @@ class MlxBackend:
             **({} if confirm_pass else first_pass_decoder_kwargs()),
             **hint,
         }
-        result = mlx_whisper.transcribe(samples, **kwargs)
-        return transcript_from_mlx_result(result, speech_samples=int(samples.size))
+        result = mlx_whisper.transcribe(prepared.samples, **kwargs)
+        segments = result.get("segments") or []
+        kept = prepared.spoken_segments(
+            [(str(seg.get("text", "")), int(seg.get("seek", 0))) for seg in segments]
+        )
+        if kept < len(segments):
+            segments = segments[:kept]
+            result = {"text": "".join(seg["text"] for seg in segments), "segments": segments}
+        return transcript_from_mlx_result(result, speech_samples=int(prepared.samples.size))

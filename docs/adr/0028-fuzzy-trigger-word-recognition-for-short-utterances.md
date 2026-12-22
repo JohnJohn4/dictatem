@@ -90,6 +90,10 @@ regular dictation is never biased.
   onset can't be trimmed again. The confirm utterance is judged against the
   first pass's post-VAD speech duration, because the VAD-off pass reports the
   whole recording.
+  *(2026-12-22, #334: the first pass now also cuts the pause after the last word,
+  which Silero's defaults kept when it was under 2 s. The gate therefore measures
+  speech plus 0.3 s, not speech plus however long the user took to stop. The
+  confirm pass still hears the whole recording.)*
 
 **Load-time collision warnings use a cautious "within fuzzy range" bound
 (#251).** At startup Dictatem warns about two Aliases of different actions
