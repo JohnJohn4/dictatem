@@ -32,6 +32,7 @@ from dictatem.transcribe.language import (
     whisper_code_for_locale,
 )
 from dictatem.transcribe.os_language import first_apple_language
+from tests.fakes import install_fake_vad
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -323,6 +324,7 @@ class _Seg:
     end = 1.0
     avg_logprob = -0.2
     no_speech_prob = 0.01
+    seek = 0
 
 
 class _FakeWhisperModel:
@@ -345,9 +347,7 @@ class _FakeWhisperModel:
 def speech(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, int]]:
     """Stub faster-whisper's Silero VAD; mutate the list to change the speech."""
     spans: list[dict[str, int]] = [{"start": 0, "end": 40_000}]  # 2.5 s
-    vad = types.ModuleType("faster_whisper.vad")
-    vad.get_speech_timestamps = lambda samples: spans  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "faster_whisper.vad", vad)
+    install_fake_vad(monkeypatch, lambda samples, options: [] if options else spans)
     return spans
 
 

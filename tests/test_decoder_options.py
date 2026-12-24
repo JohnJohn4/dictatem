@@ -15,6 +15,8 @@ from typing import Any
 import numpy as np
 import pytest
 
+from tests.fakes import install_fake_vad
+
 AUDIO = np.ones(32_000, dtype=np.float32)  # 2 s at 16 kHz
 
 LOOP_GUARD_KEYS = (
@@ -44,6 +46,7 @@ class _Seg:
     end = 1.0
     avg_logprob = -0.2
     no_speech_prob = 0.01
+    seek = 0
 
 
 class _FakeWhisperModel:
@@ -54,6 +57,13 @@ class _FakeWhisperModel:
     def transcribe(self, audio: Any, **kwargs: Any) -> tuple[list[_Seg], Any]:
         self.calls.append(kwargs)
         return [_Seg()], types.SimpleNamespace(duration_after_vad=1.0)
+
+
+@pytest.fixture(autouse=True)
+def fake_vad(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Silero, faked: the first second is speech; the closer listens at the end add nothing."""
+    first_second = [{"start": 0, "end": 16_000}]
+    install_fake_vad(monkeypatch, lambda samples, options: [] if options else first_second)
 
 
 @pytest.fixture
@@ -94,15 +104,7 @@ def mlx_calls(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
 
     mlx_whisper = types.ModuleType("mlx_whisper")
     mlx_whisper.transcribe = transcribe  # type: ignore[attr-defined]
-    vad = types.ModuleType("faster_whisper.vad")
-    vad.get_speech_timestamps = (  # type: ignore[attr-defined]
-        lambda samples: [{"start": 0, "end": 16_000}]
-    )
-    faster_whisper = types.ModuleType("faster_whisper")
-    faster_whisper.vad = vad  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "mlx_whisper", mlx_whisper)
-    monkeypatch.setitem(sys.modules, "faster_whisper", faster_whisper)
-    monkeypatch.setitem(sys.modules, "faster_whisper.vad", vad)
     return calls
 
 

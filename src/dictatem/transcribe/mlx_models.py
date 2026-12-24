@@ -14,8 +14,6 @@ faster-whisper.
   engine has no ``hotwords``).
 - :func:`mlx_command_bias` is the confirm pass's one-off command bias (#249):
   ``initial_prompt`` only, phrased exactly as for faster-whisper.
-- :func:`keep_speech` concatenates the speech spans a VAD found, so the backend
-  can pre-trim silence before mlx-whisper (which has no VAD of its own).
 - :func:`transcript_from_mlx_result` turns mlx-whisper's result dict into a
   :class:`~dictatem.types.Transcript` with the same confidence aggregation as
   faster-whisper (#246).
@@ -27,16 +25,12 @@ import logging
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
-import numpy as np
-
 from dictatem.transcribe.faster_whisper_backend import transcript_from_segments
 from dictatem.transcribe.vocabulary import select_command_bias, select_recognition_hint
 from dictatem.types import SAMPLE_RATE, Transcript
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping, Sequence
-
-    from numpy.typing import NDArray
+    from collections.abc import Mapping, Sequence
 
 logger = logging.getLogger(__name__)
 
@@ -134,13 +128,3 @@ def transcript_from_mlx_result(
         confidence=confidence,
         speech_duration_s=speech_duration_s,
     )
-
-
-def keep_speech(
-    audio: NDArray[np.float32], spans: Iterable[Mapping[str, int]]
-) -> NDArray[np.float32]:
-    """Concatenate the ``{"start", "end"}`` sample spans of *audio*, in order. Pure."""
-    pieces = [audio[span["start"] : span["end"]] for span in spans]
-    if not pieces:
-        return np.zeros(0, dtype=np.float32)
-    return np.concatenate(pieces).astype(np.float32, copy=False)

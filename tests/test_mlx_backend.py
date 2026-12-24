@@ -17,6 +17,7 @@ import pytest
 
 from dictatem.transcribe.mlx_backend import MlxBackend
 from dictatem.types import EmptyResult, SegmentConfidence, Transcript
+from tests.fakes import install_fake_vad
 
 AUDIO = np.ones(32_000, dtype=np.float32)  # 2 s at 16 kHz
 
@@ -39,9 +40,11 @@ class _FakeEngine:
         self.calls.append((samples, kwargs))
         return _RESULT
 
-    def get_speech_timestamps(self, samples: np.ndarray) -> list[dict[str, int]]:
+    def get_speech_timestamps(
+        self, samples: np.ndarray, options: Any = None
+    ) -> list[dict[str, int]]:
         self.vad_calls += 1
-        return self._speech
+        return [] if options else self._speech  # the closer listens add nothing
 
 
 @pytest.fixture
@@ -49,13 +52,8 @@ def engine(monkeypatch: pytest.MonkeyPatch) -> _FakeEngine:
     fake = _FakeEngine(speech=[{"start": 0, "end": 16_000}])
     mlx_whisper = types.ModuleType("mlx_whisper")
     mlx_whisper.transcribe = fake.transcribe  # type: ignore[attr-defined]
-    vad = types.ModuleType("faster_whisper.vad")
-    vad.get_speech_timestamps = fake.get_speech_timestamps  # type: ignore[attr-defined]
-    faster_whisper = types.ModuleType("faster_whisper")
-    faster_whisper.vad = vad  # type: ignore[attr-defined]
+    install_fake_vad(monkeypatch, fake.get_speech_timestamps)
     monkeypatch.setitem(sys.modules, "mlx_whisper", mlx_whisper)
-    monkeypatch.setitem(sys.modules, "faster_whisper", faster_whisper)
-    monkeypatch.setitem(sys.modules, "faster_whisper.vad", vad)
     return fake
 
 

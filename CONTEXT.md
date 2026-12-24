@@ -311,6 +311,17 @@ before paste and is never applied to a [Trigger Word](#trigger-word) or a
 [ADR-0024](docs/adr/0024-replacements-are-opt-in-no-silent-autocorrect.md)
 (amendment of 2026-12-05).
 
+### Invented Sign-off
+
+A closing phrase ("Thank you.", "Thanks for watching.") that Whisper adds and the
+speaker never said. It appears when the last stretch of audio Whisper decodes
+holds only the silence or breath after the final word. Dictatem cuts that silence
+before transcribing, and removes a closing stock phrase only when the audio it
+came from holds no speech, so a spoken "Thank you." always stays. It is not a
+[Replacement](#replacement): it never removes a word the user said. See
+[ADR-0024](docs/adr/0024-replacements-are-opt-in-no-silent-autocorrect.md)
+(amendment of 2026-12-22).
+
 ### Clutter-proof clipboard write
 
 A clipboard write Dictatem tags so it pastes normally with Ctrl+V but leaves no

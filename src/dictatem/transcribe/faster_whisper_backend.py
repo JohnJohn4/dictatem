@@ -11,7 +11,9 @@ import numpy as np
 
 from dictatem.exceptions import GPUOutOfMemoryError
 from dictatem.transcribe.decoder_options import first_pass_decoder_kwargs
+from dictatem.transcribe.first_pass_audio import FirstPassAudio, prepare_first_pass
 from dictatem.transcribe.language import LanguageSelector
+from dictatem.transcribe.trailing_speech import DecodedSegment
 from dictatem.types import EmptyResult, SegmentConfidence, Transcript
 
 if TYPE_CHECKING:
@@ -273,11 +275,17 @@ class FasterWhisperBackend:
     def transcribe(self, audio: AudioChunk) -> TranscriptionResult:
         if self._model is None:
             return EmptyResult()
-        language = self._choose_language(audio)
-        return self._run(
-            audio,
-            language=language,
+        samples = np.asarray(audio, dtype=np.float32)
+        prepared = prepare_first_pass(
+            samples,
             vad_filter=self._vad_filter,
+            measure_speech=self._languages.policy.detects,
+        )
+        if prepared.samples.size == 0:
+            return Transcript("", confidence=None, speech_duration_s=0.0)
+        return self._run(
+            prepared,
+            language=self._choose_language(samples, prepared.speech),
             hint=self._recognition_hint,
             decoder=first_pass_decoder_kwargs(),
         )
@@ -299,40 +307,24 @@ class FasterWhisperBackend:
         hint = select_command_bias(trigger_words, supports_hotwords=self._supports_hotwords)
         language = self._languages.confirm_pass_language()
         # No loop guard here: ADR-0028's confirm pass is unchanged (#334).
-        return self._run(audio, language=language, vad_filter=False, hint=hint, decoder={})
+        return self._run(FirstPassAudio(audio), language=language, hint=hint, decoder={})
 
-    def _choose_language(self, audio: AudioChunk) -> str:
-        """Gather the selector's inputs for *audio* and return its choice (#273).
+    def _choose_language(self, samples: np.ndarray, speech: np.ndarray | None) -> str:
+        """Gather the selector's inputs and return its choice (#273).
 
-        A pinned language needs nothing. Otherwise the Silero VAD bundled with
-        faster-whisper measures the speech; only a long-enough clip on a
-        multilingual model is run through ``detect_language`` (on the speech
-        alone, so leading silence doesn't skew it).
+        A pinned language needs nothing. Otherwise only a long-enough clip on a
+        multilingual model is run through ``detect_language``, on the *speech*
+        alone, so leading silence doesn't skew it. With no speech measure
+        (``None``: the VAD failed), detection hears the whole clip.
         """
         selector = self._languages
         if not selector.policy.detects:
             return selector.choose(None, None).language
-        samples = np.asarray(audio, dtype=np.float32)
-        duration: float | None
-        try:
-            speech = self._speech_only(samples)
-            duration = speech.size / _SAMPLE_RATE
-        except Exception:
-            # No speech measure: detect on the whole clip; the threshold decides.
-            logger.debug("VAD for language selection failed", exc_info=True)
-            speech, duration = samples, None
+        duration = None if speech is None else speech.size / _SAMPLE_RATE
         probabilities: Mapping[str, float] | None = None
         if selector.needs_detection(duration):
-            probabilities = self._detect_probabilities(speech)
+            probabilities = self._detect_probabilities(samples if speech is None else speech)
         return selector.choose(probabilities, duration).language
-
-    @staticmethod
-    def _speech_only(samples: np.ndarray) -> np.ndarray:
-        from faster_whisper.vad import get_speech_timestamps  # type: ignore[import-not-found]
-
-        from dictatem.transcribe.mlx_models import keep_speech
-
-        return keep_speech(samples, get_speech_timestamps(samples))
 
     def _detect_probabilities(self, speech: np.ndarray) -> dict[str, float] | None:
         """Whisper's per-language probabilities for *speech*; ``None`` if unavailable."""
@@ -350,31 +342,33 @@ class FasterWhisperBackend:
 
     def _run(
         self,
-        audio: AudioChunk,
+        prepared: FirstPassAudio,
         *,
         language: str,
-        vad_filter: bool,
         hint: dict[str, str],
         decoder: dict[str, Any],
     ) -> TranscriptionResult:
+        """Decode *prepared* as given: any VAD has already run (or is off)."""
         if self._model is None:
             return EmptyResult()
 
         try:
             segments, info = self._model.transcribe(
-                audio,
+                prepared.samples,
                 language=language,
-                vad_filter=vad_filter,
+                vad_filter=False,
                 **decoder,
                 **hint,
             )
             # ``segments`` is a lazy generator — decoding happens while it is
             # consumed, so an OOM still surfaces inside this ``try``.
-            return transcript_from_segments(list(segments), info)
+            decoded = list(segments)
         except Exception as exc:
             if "out of memory" in str(exc).lower():
                 raise GPUOutOfMemoryError(str(exc)) from exc
             raise
+        spoken = prepared.count_spoken([DecodedSegment(s.text, s.seek) for s in decoded])
+        return transcript_from_segments(decoded[:spoken], info)
 
     def empty_cache(self) -> None:
         try:
