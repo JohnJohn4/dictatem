@@ -158,12 +158,17 @@ class FasterWhisperBackend:
         # Whether the installed faster-whisper takes ``hotwords``; detected at
         # load time and reused by the confirm pass's command bias (#249).
         self._supports_hotwords = False
-        self._model: object | None = None
+        self._model: Any = None
+        # The unloaded model: its CTranslate2 object without the weights, kept
+        # so the next load reuses its worker thread and GPU handles (#345).
+        self._parked: Any = None
         self._progress_callback: Callable[[int, int], None] | None = None
 
     def load_model(self) -> None:
         import time
 
+        if self._reload_parked():
+            return
         started = time.perf_counter()
         _register_cuda_dll_directories()
         from faster_whisper import (  # type: ignore[import-not-found]
@@ -201,7 +206,7 @@ class FasterWhisperBackend:
         )
         # Detect the capability on the actual model instance, then bake the
         # hint kwargs so every transcribe call reuses them.
-        self._supports_hotwords = backend_supports_hotwords(self._model.transcribe)  # type: ignore[union-attr]
+        self._supports_hotwords = backend_supports_hotwords(self._model.transcribe)
         self._recognition_hint = select_recognition_hint(
             self._vocabulary, supports_hotwords=self._supports_hotwords
         )
@@ -214,8 +219,43 @@ class FasterWhisperBackend:
             )
 
     def unload_model(self) -> None:
-        self._model = None
+        """Free the weights but keep the CTranslate2 object for the next load.
+
+        Destroying a used object strands ~8 MB of VRAM and ~10 MB of committed
+        memory every time (#345); reusing it doesn't. If CTranslate2 can't
+        unload in place, drop the object: a small leak beats keeping the weights.
+        """
+        model, self._model = self._model, None
+        if model is not None:
+            try:
+                model.model.unload_model()
+                self._parked = model
+            except Exception:
+                logger.warning(
+                    "In-place model unload failed; dropping the model", exc_info=True
+                )
         self.empty_cache()
+
+    def _reload_parked(self) -> bool:
+        """Refill the model kept by the last unload; ``False`` if a full load is needed.
+
+        A failed reload drops the kept object, so the full load that follows
+        starts clean and raises the real error if the problem persists.
+        """
+        import time
+
+        model, self._parked = self._parked, None
+        if model is None:
+            return False
+        started = time.perf_counter()
+        try:
+            model.model.load_model()
+        except Exception:
+            logger.warning("Model reload failed; loading it afresh", exc_info=True)
+            return False
+        self._model = model
+        logger.info("Model weights reloaded in %.2fs", time.perf_counter() - started)
+        return True
 
     def download_to_disk(self) -> None:
         """Fetch the model weights into the on-disk cache WITHOUT loading them.
@@ -321,7 +361,7 @@ class FasterWhisperBackend:
             return EmptyResult()
 
         try:
-            segments, info = self._model.transcribe(  # type: ignore[union-attr]
+            segments, info = self._model.transcribe(
                 audio,
                 language=language,
                 vad_filter=vad_filter,
